@@ -218,8 +218,8 @@ app.once("browser-window-created", (_, win) => {
       const previewText = await win.webContents.executeJavaScript(
         'document.querySelector(".report-viewer iframe").srcdoc',
       );
-      assert.ok(previewText.includes("HORÁRIO DE TRABALHO"));
-      assert.ok(previewText.includes("TOTAL<br>NORMAIS"));
+      assert.ok(previewText.includes("Jornada contratual"));
+      assert.ok(previewText.includes("Horas normais"));
       fs.writeFileSync(
         path.resolve("tests/viewer-rhid-smoke.png"),
         (await win.webContents.capturePage()).toPNG(),

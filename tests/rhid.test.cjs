@@ -153,9 +153,9 @@ test("cartão usa campos do modelo e escapa texto sem copiar dados do anexo", ()
     to: "2026-10-01",
     schedules: [schedule],
   });
-  assert.ok(html.includes("HORÁRIO DE TRABALHO"));
-  assert.ok(html.includes("PIS DO FUNCIONÁRIO"));
-  assert.ok(html.includes("TOTAL<br>NORMAIS"));
+  assert.ok(html.includes("Jornada contratual"));
+  assert.ok(html.includes("<dt>PIS</dt>"));
+  assert.ok(html.includes("Horas normais"));
   assert.ok(html.includes("&lt;script&gt;"));
   assert.ok(!html.includes("<script>"));
   assert.ok(html.includes("não são definitivos"));

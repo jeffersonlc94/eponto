@@ -80,7 +80,7 @@ O teste de smoke fecha o ambiente ao terminar. Se já houver Vite na porta 5173,
 
 - `core/engine.cjs`: importador e motor de cálculo independentes da interface.
 - `core/schedules.cjs`: resolução por dia da semana e validação de horários.
-- `core/report.cjs`: layout único usado pelo viewer, pelo PDF e pela impressão, baseado no modelo fornecido.
+- `core/report.cjs`: relatório ePonto "Jornada em detalhe", usado pelo viewer, PDF e impressão. Destaca o colaborador e os totais, agrupa entradas/saídas por período e apresenta a jornada contratual ao final, com observações e assinaturas.
 - `electron/main.cjs`: banco, permissões, serviços, exportações e ciclo do desktop.
 - `electron/preload.cjs`: ponte IPC.
 - `src/`: interface React e estilos locais, sem fontes remotas.

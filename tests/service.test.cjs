@@ -166,7 +166,7 @@ test("fluxo integrado SQLite, importação idempotente, histórico, exportação
     from: "2026-10-21",
     to: "2026-10-21",
   });
-  assert.ok(viewer.html.includes("HORÁRIO DE TRABALHO"));
+  assert.ok(viewer.html.includes("Jornada contratual"));
   assert.ok(viewer.html.includes("08:15"));
   const schedule2 = await call("save", {
     type: "schedule",

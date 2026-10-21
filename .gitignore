@@ -1,0 +1,10 @@
+node_modules/
+dist/
+release/
+*.sqlite*
+*.log
+.env
+tmp/
+tests/*-smoke.png
+tests/cartao-smoke.pdf
+tests/smoke-error.png

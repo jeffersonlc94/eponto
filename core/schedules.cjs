@@ -1,0 +1,86 @@
+const timePattern = /^([01]\d|2[0-3]):[0-5]\d$/;
+const toMinutes = (s) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3, 5));
+function ordered(times) {
+  const result = [];
+  let offset = 0;
+  for (const time of times) {
+    let value = toMinutes(time) + offset;
+    if (result.length && value < result.at(-1)) {
+      offset += 1440;
+      value += 1440;
+    }
+    result.push(value);
+  }
+  return result;
+}
+function daySchedule(schedule, date) {
+  if (!schedule) return undefined;
+  const day = new Date(date + "T12:00:00Z").getUTCDay();
+  if (schedule.week) {
+    const row = schedule.week.find((r) => Number(r.day) === day);
+    return {
+      ...schedule,
+      ...(row || {}),
+      times: row?.times || [],
+      working: !!row?.times?.length,
+    };
+  }
+  const times = [
+    schedule.start,
+    schedule.breakStart,
+    schedule.breakEnd,
+    schedule.end,
+  ].filter(Boolean);
+  return {
+    ...schedule,
+    times,
+    working: (schedule.days || [1, 2, 3, 4, 5]).includes(day),
+  };
+}
+function validateSchedule(s) {
+  if (!s.name?.trim()) throw Error("Informe o nome do horário.");
+  if (s.week) {
+    if (s.kind && s.kind !== "Semanal")
+      throw Error("Este cadastro utiliza horário semanal.");
+    if (
+      !Array.isArray(s.week) ||
+      s.week.length !== 7 ||
+      new Set(s.week.map((r) => r.day)).size !== 7
+    )
+      throw Error("Informe os sete dias da semana.");
+    for (const row of s.week) {
+      if (
+        !Number.isInteger(row.day) ||
+        row.day < 0 ||
+        row.day > 6 ||
+        !Array.isArray(row.times) ||
+        ![0, 2, 4, 6].includes(row.times.length) ||
+        row.times.some((t) => !timePattern.test(t))
+      )
+        throw Error(
+          "Preencha entradas e saídas em pares, sem deixar horários intermediários vazios.",
+        );
+      const times = ordered(row.times);
+      if (
+        times.some((t, i) => i && t <= times[i - 1]) ||
+        (times.length && times.at(-1) - times[0] > 1440)
+      )
+        throw Error("Confira a sequência dos horários da jornada.");
+    }
+  } else if (
+    !timePattern.test(s.start) ||
+    !timePattern.test(s.end) ||
+    !Array.isArray(s.days) ||
+    s.days.some((d) => !Number.isInteger(d) || d < 0 || d > 6) ||
+    !!s.breakStart !== !!s.breakEnd ||
+    [s.breakStart, s.breakEnd].filter(Boolean).some((t) => !timePattern.test(t))
+  )
+    throw Error("Jornada inválida.");
+  for (const k of ["tolerance", "tolerancePerPunch", "toleranceDaily"])
+    if (
+      s[k] != null &&
+      (!Number.isFinite(Number(s[k])) || Number(s[k]) < 0 || Number(s[k]) > 180)
+    )
+      throw Error("Tolerância inválida.");
+}
+module.exports = { daySchedule, validateSchedule, ordered, toMinutes };

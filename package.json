@@ -1,0 +1,64 @@
+{
+  "name": "eponto",
+  "version": "1.0.0",
+  "description": "Sistema local de gestão de ponto Duravell",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "concurrently -k \"vite\" \"wait-on http://127.0.0.1:5173 && node scripts/start-electron.cjs\"",
+    "build": "tsc --noEmit && vite build",
+    "dist": "npm run build && electron-builder --win nsis",
+    "test": "node --test tests/*.test.cjs",
+    "smoke": "concurrently -k --success first \"vite\" \"wait-on http://127.0.0.1:5173 && node scripts/start-electron.cjs --smoke\"",
+    "format": "prettier --write src core electron scripts tests *.json *.mts index.html"
+  },
+  "keywords": [],
+  "author": "ePonto",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "exceljs": "^4.4.0",
+    "lucide-react": "^1.61.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "recharts": "^3.10.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.2",
+    "concurrently": "^10.0.6",
+    "electron": "^45.0.0",
+    "electron-builder": "^26.15.3",
+    "prettier": "^3.9.10",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.5",
+    "wait-on": "^9.5.1"
+  },
+  "build": {
+    "appId": "br.com.eponto.desktop",
+    "productName": "ePonto",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "core/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": false,
+      "createDesktopShortcut": true
+    }
+  },
+  "overrides": {
+    "exceljs": {
+      "uuid": "^11.1.1"
+    }
+  }
+}

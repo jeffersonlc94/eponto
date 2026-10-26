@@ -1,0 +1,27 @@
+name: Reportar problema
+description: Descreva um erro encontrado no ePonto.
+title: "[Problema] "
+body:
+  - type: markdown
+    attributes:
+      value: "Não publique CPF, PIS, dados de saúde, senhas ou arquivos de ponto com dados pessoais. Este projeto é gratuito e não oferece prazo garantido de atendimento."
+  - type: textarea
+    id: problem
+    attributes:
+      label: O que aconteceu?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Passos para reproduzir
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Resultado esperado
+  - type: input
+    id: version
+    attributes:
+      label: Versão do ePonto e Windows

@@ -6,11 +6,11 @@ const fixture = fs.readFileSync(
   require("node:path").join(__dirname, "fixtures/AGL_001.TXT"),
   "utf8",
 );
-test("arquivo real: 16 registros, campos vazios preservados, EnNo e sete datas suspeitas", () => {
+test("arquivo anonimizado: 16 registros, campos vazios preservados, EnNo e sete datas suspeitas", () => {
   const r = parse(fixture);
   assert.equal(r.length, 16);
   assert.equal(r[0].Name, "");
-  assert.equal(r[6].Name, "NEI");
+  assert.equal(r[6].Name, "PESSOA TESTE");
   assert.equal(r[6].EnNo, "2");
   assert.equal(r.filter((x) => x.flags.includes("Data suspeita")).length, 7);
   assert.equal(new Set(r.map((x) => x.key)).size, 16);

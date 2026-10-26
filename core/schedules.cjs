@@ -13,9 +13,37 @@ function ordered(times) {
   }
   return result;
 }
-function daySchedule(schedule, date) {
+function validDate(value) {
+  return (
+    typeof value === "string" &&
+    /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    Number.isFinite(Date.parse(value + "T00:00:00Z")) &&
+    new Date(value + "T00:00:00Z").toISOString().slice(0, 10) === value
+  );
+}
+function daySchedule(schedule, date, assignment = {}) {
   if (!schedule) return undefined;
   const day = new Date(date + "T12:00:00Z").getUTCDay();
+  if (schedule.kind === "Cíclica") {
+    const anchor = assignment.cycleStart || schedule.cycleStart;
+    if (!validDate(anchor) || !validDate(date) || !schedule.cycle?.length)
+      return undefined;
+    const elapsed = Math.round(
+      (Date.parse(date + "T00:00:00Z") - Date.parse(anchor + "T00:00:00Z")) /
+        86400000,
+    );
+    const index =
+      ((elapsed % schedule.cycle.length) + schedule.cycle.length) %
+      schedule.cycle.length;
+    const row = schedule.cycle[index];
+    return {
+      ...schedule,
+      ...row,
+      cycleDay: index + 1,
+      times: row.times || [],
+      working: !!row.times?.length,
+    };
+  }
   if (schedule.week) {
     const row = schedule.week.find((r) => Number(r.day) === day);
     return {
@@ -39,20 +67,32 @@ function daySchedule(schedule, date) {
 }
 function validateSchedule(s) {
   if (!s.name?.trim()) throw Error("Informe o nome do horário.");
-  if (s.week) {
-    if (s.kind && s.kind !== "Semanal")
-      throw Error("Este cadastro utiliza horário semanal.");
+  if (s.kind && !["Semanal", "Cíclica"].includes(s.kind))
+    throw Error("Tipo de repetição inválido.");
+  if (s.kind === "Cíclica" || s.week) {
+    const cyclic = s.kind === "Cíclica";
+    const rows = cyclic ? s.cycle : s.week;
     if (
-      !Array.isArray(s.week) ||
-      s.week.length !== 7 ||
-      new Set(s.week.map((r) => r.day)).size !== 7
+      cyclic &&
+      (!validDate(s.cycleStart) ||
+        !Array.isArray(rows) ||
+        rows.length < 2 ||
+        rows.length > 31)
+    )
+      throw Error("Informe o início do ciclo e uma sequência de 2 a 31 dias.");
+    if (
+      !cyclic &&
+      (!Array.isArray(rows) ||
+        rows.length !== 7 ||
+        new Set(rows.map((r) => r.day)).size !== 7)
     )
       throw Error("Informe os sete dias da semana.");
-    for (const row of s.week) {
+    for (const [index, row] of rows.entries()) {
       if (
         !Number.isInteger(row.day) ||
         row.day < 0 ||
-        row.day > 6 ||
+        row.day > (cyclic ? rows.length - 1 : 6) ||
+        (cyclic && row.day !== index) ||
         !Array.isArray(row.times) ||
         ![0, 2, 4, 6].includes(row.times.length) ||
         row.times.some((t) => !timePattern.test(t))
@@ -83,4 +123,10 @@ function validateSchedule(s) {
     )
       throw Error("Tolerância inválida.");
 }
-module.exports = { daySchedule, validateSchedule, ordered, toMinutes };
+module.exports = {
+  daySchedule,
+  validateSchedule,
+  ordered,
+  toMinutes,
+  validDate,
+};

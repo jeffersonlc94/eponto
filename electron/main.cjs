@@ -1,13 +1,48 @@
-const { app, BrowserWindow, ipcMain, dialog } = require("electron");
+const {
+  app,
+  BrowserWindow,
+  ipcMain,
+  dialog,
+  shell,
+  Tray,
+  Menu,
+} = require("electron");
 const { DatabaseSync } = require("node:sqlite");
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { parse, analyze, calculate } = require("../core/engine.cjs");
-const { daySchedule, validateSchedule } = require("../core/schedules.cjs");
+const {
+  daySchedule,
+  validateSchedule,
+  validDate,
+} = require("../core/schedules.cjs");
 const { reportHTML, reportsHTML } = require("../core/report.cjs");
+const {
+  defaultReasons,
+  validateReason,
+  validateLeave,
+  applyJustifications,
+} = require("../core/justifications.cjs");
 let db, session, win;
 let preview = [];
+const terms = require("../core/terms.cjs");
+const { isValidCPF, normalizeCPF, maskCPF } = require("../core/cpf.mjs");
+const consent = () => {
+  if (!session) return null;
+  const record = one(
+    "SELECT userId,version,fullName,cpf,acceptedAt,documentHash FROM consents WHERE userId=? AND version=?",
+    session.id,
+    terms.version,
+  );
+  if (!record) return undefined;
+  const { cpf, ...rest } = record;
+  return { ...rest, cpfMasked: maskCPF(cpf) };
+};
+const publicSession = () =>
+  session ? { ...session, termsAccepted: !!consent() } : null;
+const showDialog = (method, options) =>
+  win ? dialog[method](win, options) : dialog[method](options);
 const all = (sql, ...args) => db.prepare(sql).all(...args);
 const one = (sql, ...args) => db.prepare(sql).get(...args);
 const run = (sql, ...args) => db.prepare(sql).run(...args);
@@ -85,6 +120,10 @@ function dataSnapshot() {
     adjustments: entity("adjustment").filter((a) =>
       employees.some((e) => e.id === a.employeeId),
     ),
+    reasons: entity("reason"),
+    leaves: entity("leave").filter((a) =>
+      employees.some((e) => e.id === a.employeeId),
+    ),
     imports:
       session.role === "Funcionário"
         ? []
@@ -94,7 +133,12 @@ function dataSnapshot() {
     closures: entity("closure"),
     users:
       session.role === "Administrador"
-        ? all("SELECT id,name,role,employeeId,departments FROM users")
+        ? all(
+            "SELECT id,name,role,employeeId,departments,photo FROM users",
+          ).map((u) => ({
+            ...u,
+            departments: JSON.parse(u.departments || "[]"),
+          }))
         : [],
     audit:
       session.role === "Administrador"
@@ -132,7 +176,7 @@ function report({ from, to, employeeId }) {
     const scheduleVersion = state.schedules.find(
       (s) => s.id === (assignment?.scheduleId || employee.scheduleId),
     );
-    const schedule = daySchedule(scheduleVersion, date);
+    const schedule = daySchedule(scheduleVersion, date, assignment);
     const original = state.records.filter(
       (r) => r.EnNo === employee.clockId && r.date === date,
     );
@@ -147,9 +191,10 @@ function report({ from, to, employeeId }) {
       !!schedule &&
       schedule.working &&
       (!schedule.neutral || times.length > 0) &&
-      !state.holidays.some((h) => h.date === date);
+      (schedule.kind === "Cíclica" ||
+        !state.holidays.some((h) => h.date === date));
     const automaticallyComplete =
-      !!scheduleVersion?.week &&
+      !!(scheduleVersion?.week || scheduleVersion?.cycle) &&
       !future &&
       !adjustment &&
       times.length > 0 &&
@@ -161,6 +206,31 @@ function report({ from, to, employeeId }) {
       expected,
       !!adjustment?.confirmed || automaticallyComplete,
     );
+    const dayLeaves = state.leaves.filter(
+      (l) =>
+        !l.canceled &&
+        l.employeeId === employee.id &&
+        l.from <= date &&
+        l.to >= date,
+    );
+    // Approved absence can explain fewer complete pairs; odd or flagged punches still need review.
+    if (
+      result.pending &&
+      !adjustment &&
+      !future &&
+      schedule &&
+      times.length > 0 &&
+      times.length % 2 === 0 &&
+      !original.some((r) => r.flags.length) &&
+      dayLeaves.some((l) => l.paid)
+    ) {
+      const candidate = calculate(times, schedule, expected, true);
+      if (
+        applyJustifications(candidate, { schedule, times, leaves: dayLeaves })
+          .abono > 0
+      )
+        result = candidate;
+    }
     if (future)
       result = {
         ...result,
@@ -190,6 +260,12 @@ function report({ from, to, employeeId }) {
         balance: null,
         pending: true,
       };
+    result = applyJustifications(result, {
+      schedule,
+      times,
+      future,
+      leaves: dayLeaves,
+    });
     rows.push({
       date,
       times,
@@ -212,10 +288,18 @@ function report({ from, to, employeeId }) {
             : result.extra
           : null,
       notes: future
-        ? "Dia futuro"
-        : adjustment?.reason || original.flatMap((r) => r.flags).join("; "),
+        ? ["Dia futuro", result.justificationNotes].filter(Boolean).join("; ")
+        : [
+            adjustment?.reason || original.flatMap((r) => r.flags).join("; "),
+            result.justificationNotes,
+          ]
+            .filter(Boolean)
+            .join("; "),
       schedule: schedule?.name || "Sem jornada",
-      actor: adjustment?.actor || "",
+      actor: [adjustment?.actor, ...result.justifications.map((l) => l.actor)]
+        .filter(Boolean)
+        .filter((v, i, a) => a.indexOf(v) === i)
+        .join(" / "),
     });
   }
   return {
@@ -231,6 +315,9 @@ function report({ from, to, employeeId }) {
           (a) => a.employeeId === employeeId && a.scheduleId === s.id,
         ),
     ),
+    scheduleBindings: state.assignments.filter(
+      (a) => a.employeeId === employeeId,
+    ),
   };
 }
 function init() {
@@ -242,6 +329,7 @@ function init() {
   db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
  CREATE TABLE IF NOT EXISTS recovery(id INTEGER PRIMARY KEY,hash TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS migrations(version INTEGER PRIMARY KEY);INSERT OR IGNORE INTO migrations VALUES(1);
+ CREATE TABLE IF NOT EXISTS consents(userId TEXT NOT NULL,version TEXT NOT NULL,fullName TEXT NOT NULL,cpf TEXT,acceptedAt TEXT NOT NULL,documentHash TEXT NOT NULL,document TEXT NOT NULL,PRIMARY KEY(userId,version));
  CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,name TEXT UNIQUE NOT NULL,salt TEXT NOT NULL,password TEXT NOT NULL,role TEXT NOT NULL,employeeId TEXT,departments TEXT);
  CREATE TABLE IF NOT EXISTS entities(id TEXT PRIMARY KEY,type TEXT NOT NULL,data TEXT NOT NULL);CREATE INDEX IF NOT EXISTS entity_type ON entities(type);
  CREATE TABLE IF NOT EXISTS imports(id TEXT PRIMARY KEY,name TEXT,at TEXT,total INTEGER,inserted INTEGER,duplicates INTEGER,issues INTEGER);
@@ -249,18 +337,47 @@ function init() {
  CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,actor TEXT,action TEXT,data TEXT,at TEXT);
  CREATE TRIGGER IF NOT EXISTS immutable_punch_update BEFORE UPDATE ON punches BEGIN SELECT RAISE(ABORT,'Marcações originais são imutáveis');END;
  CREATE TRIGGER IF NOT EXISTS immutable_punch_delete BEFORE DELETE ON punches BEGIN SELECT RAISE(ABORT,'Marcações originais são imutáveis');END;`);
+  if (
+    !all("PRAGMA table_info(consents)").some((column) => column.name === "cpf")
+  )
+    db.exec("ALTER TABLE consents ADD COLUMN cpf TEXT");
+  if (
+    !all("PRAGMA table_info(users)").some((column) => column.name === "photo")
+  )
+    db.exec("ALTER TABLE users ADD COLUMN photo TEXT NOT NULL DEFAULT ''");
+  if (!one("SELECT version FROM migrations WHERE version=2")) {
+    db.exec("BEGIN");
+    try {
+      for (const reason of defaultReasons)
+        run(
+          "INSERT OR IGNORE INTO entities(id,type,data) VALUES(?,?,?)",
+          reason.id,
+          "reason",
+          JSON.stringify(reason),
+        );
+      run("INSERT INTO migrations(version) VALUES(2)");
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+  }
 }
 async function request(action, p = {}) {
   if (action === "status")
-    return { setup: !one("SELECT id FROM users LIMIT 1"), session };
+    return {
+      setup: !one("SELECT id FROM users LIMIT 1"),
+      session: publicSession(),
+    };
+  if (action === "terms") return { ...terms, consent: consent() };
   if (action === "setup") {
     if (one("SELECT id FROM users LIMIT 1"))
       throw Error("Administrador já criado.");
-    if (!p.name?.trim() || p.password?.length < 10)
-      throw Error("Informe usuário e senha com pelo menos 10 caracteres.");
+    if (!p.name?.trim() || p.password?.length < 8)
+      throw Error("Informe usuário e senha com pelo menos 8 caracteres.");
     const salt = crypto.randomBytes(16).toString("hex");
     run(
-      "INSERT INTO users VALUES(?,?,?,?,?,?,?)",
+      "INSERT INTO users(id,name,salt,password,role,employeeId,departments) VALUES(?,?,?,?,?,?,?)",
       crypto.randomUUID(),
       p.name,
       salt,
@@ -278,9 +395,9 @@ async function request(action, p = {}) {
     return { recoveryCode: code };
   }
   if (action === "recover") {
-    if (!p.code || !p.name || p.password?.length < 10)
+    if (!p.code || !p.name || p.password?.length < 8)
       throw Error(
-        "Informe o código de recuperação, usuário e senha de 10 caracteres.",
+        "Informe o código de recuperação, usuário e senha de 8 caracteres.",
       );
     const stored = one("SELECT hash FROM recovery WHERE id=1");
     const digest = crypto.createHash("sha256").update(p.code).digest("hex");
@@ -328,15 +445,67 @@ async function request(action, p = {}) {
       role: u.role,
       employeeId: u.employeeId,
       departments: JSON.parse(u.departments || "[]"),
+      photo: u.photo || "",
     };
+    preview = [];
     audit("Login", {});
-    return session;
+    return publicSession();
   }
   if (!session) throw Error("Entre no sistema.");
+  const currentUser = one(
+    "SELECT name,role,employeeId,departments,photo FROM users WHERE id=?",
+    session.id,
+  );
+  if (!currentUser) throw Error("Entre no sistema.");
+  Object.assign(session, currentUser, {
+    departments: JSON.parse(currentUser.departments || "[]"),
+  });
   if (action === "logout") {
     session = null;
+    preview = [];
     return true;
   }
+  if (action === "acceptTerms") {
+    if (!isValidCPF(p.cpf))
+      throw Error("Informe um CPF válido para registrar o aceite.");
+    if (
+      p.version !== terms.version ||
+      p.documentHash !== terms.documentHash ||
+      p.agreed !== true ||
+      typeof p.fullName !== "string" ||
+      p.fullName.trim().length < 3 ||
+      p.fullName.length > 160
+    )
+      throw Error(
+        "Leia os termos atuais, informe seu nome e confirme a concordância.",
+      );
+    if (!consent()) {
+      const acceptedAt = new Date().toISOString();
+      run(
+        "INSERT INTO consents(userId,version,fullName,cpf,acceptedAt,documentHash,document) VALUES(?,?,?,?,?,?,?)",
+        session.id,
+        terms.version,
+        p.fullName.trim(),
+        normalizeCPF(p.cpf),
+        acceptedAt,
+        terms.documentHash,
+        terms.text,
+      );
+      audit("Aceite dos termos de uso", {
+        userId: session.id,
+        version: terms.version,
+        fullName: p.fullName.trim(),
+        cpfMasked: maskCPF(p.cpf),
+        acceptedAt,
+        documentHash: terms.documentHash,
+      });
+    }
+    return consent();
+  }
+  if (!consent())
+    throw Error(
+      "É necessário concordar com os termos de uso antes de acessar o sistema.",
+    );
   if (action === "state") return dataSnapshot();
   if (action === "report") return report(p);
   if (action === "save") {
@@ -349,6 +518,7 @@ async function request(action, p = {}) {
         "company",
         "holiday",
         "device",
+        "reason",
       ].includes(type)
     )
       throw Error("Cadastro inválido.");
@@ -389,8 +559,12 @@ async function request(action, p = {}) {
         throw Error(
           "O vínculo afetaria uma competência fechada. Reabra o período antes de alterar.",
         );
-      if (!entity("schedule").some((j) => j.id === data.scheduleId))
-        throw Error("Jornada não encontrada.");
+      const selectedSchedule = entity("schedule").find(
+        (j) => j.id === data.scheduleId,
+      );
+      if (!selectedSchedule) throw Error("Jornada não encontrada.");
+      if (selectedSchedule.kind === "Cíclica" && !validDate(data.cycleStart))
+        throw Error("Informe a data de início do ciclo para este funcionário.");
       allowedEmployee(data.employeeId);
       if (!data.effective || !data.scheduleId)
         throw Error("Informe a data de vigência e a jornada.");
@@ -422,18 +596,28 @@ async function request(action, p = {}) {
         );
     }
     if (type === "schedule") validateSchedule(data);
+    if (type === "reason") validateReason(data);
+    if (type === "employee" && !data.id && data.scheduleId) {
+      const selectedSchedule = entity("schedule").find(
+        (j) => j.id === data.scheduleId,
+      );
+      if (!selectedSchedule) throw Error("Jornada não encontrada.");
+      if (selectedSchedule.kind === "Cíclica" && !validDate(data.cycleStart))
+        throw Error("Informe a data de início do ciclo para este funcionário.");
+    }
     const id = save(type, data);
     if (type === "employee" && !data.id && data.scheduleId)
       save("assignment", {
         employeeId: id,
         scheduleId: data.scheduleId,
         effective: data.admission || "2000-01-01",
+        cycleStart: data.cycleStart,
       });
     return id;
   }
   if (action === "preview") {
     requireRole("Administrador");
-    const selected = await dialog.showOpenDialog(win, {
+    const selected = await showDialog("showOpenDialog", {
       properties: ["openFile", "multiSelections"],
       filters: [{ name: "Duravell TXT", extensions: ["txt", "TXT"] }],
     });
@@ -503,6 +687,65 @@ async function request(action, p = {}) {
       throw e;
     }
   }
+  if (action === "justify") {
+    requireRole("Administrador", "RH/Gestor");
+    allowedEmployee(p.employeeId);
+    const reason = entity("reason").find((r) => r.id === p.reasonId);
+    const minutes = Number(p.minutes);
+    validateLeave({ ...p, minutes }, reason);
+    if (
+      entity("closure").some(
+        (c) =>
+          c.closed &&
+          c.month >= p.from.slice(0, 7) &&
+          c.month <= p.to.slice(0, 7),
+      )
+    )
+      throw Error(
+        "O lançamento afetaria uma competência fechada. Reabra o período antes de alterar.",
+      );
+    return save("leave", {
+      employeeId: p.employeeId,
+      reasonId: reason.id,
+      reasonName: reason.name,
+      reasonCode: reason.code || "",
+      mode: reason.mode,
+      paid: reason.paid,
+      from: p.from,
+      to: p.to,
+      startTime: reason.mode === "interval" ? p.startTime : undefined,
+      endTime: reason.mode === "interval" ? p.endTime : undefined,
+      minutes: reason.mode === "hours" ? minutes : undefined,
+      notes: p.notes.trim(),
+      actor: session.name,
+      at: new Date().toISOString(),
+      canceled: false,
+    });
+  }
+  if (action === "cancelJustification") {
+    requireRole("Administrador", "RH/Gestor");
+    const leave = entity("leave").find((l) => l.id === p.id);
+    if (!leave) throw Error("Lançamento não encontrado.");
+    allowedEmployee(leave.employeeId);
+    if (leave.canceled) throw Error("Este lançamento já foi cancelado.");
+    if (!p.reason?.trim()) throw Error("Informe o motivo do cancelamento.");
+    if (
+      entity("closure").some(
+        (c) =>
+          c.closed &&
+          c.month >= leave.from.slice(0, 7) &&
+          c.month <= leave.to.slice(0, 7),
+      )
+    )
+      throw Error("Reabra a competência fechada antes de cancelar.");
+    return save("leave", {
+      ...leave,
+      canceled: true,
+      canceledBy: session.name,
+      canceledAt: new Date().toISOString(),
+      cancelReason: p.reason.trim(),
+    });
+  }
   if (action === "adjust") {
     requireRole("Administrador", "RH/Gestor");
     allowedEmployee(p.employeeId);
@@ -547,34 +790,85 @@ async function request(action, p = {}) {
   }
   if (action === "user") {
     requireRole("Administrador");
+    const previous = p.id ? one("SELECT * FROM users WHERE id=?", p.id) : null;
+    if (p.id && !previous) throw Error("Usuário não encontrado.");
+    const name = typeof p.name === "string" ? p.name.trim() : "";
     if (
-      !p.name ||
-      p.password?.length < 10 ||
+      !name ||
+      name.length > 100 ||
+      ((!previous || p.password) &&
+        (typeof p.password !== "string" || p.password.length < 8)) ||
       !["Administrador", "RH/Gestor", "Funcionário"].includes(p.role)
     )
-      throw Error("Usuário, perfil e senha de 10 caracteres são obrigatórios.");
+      throw Error("Usuário, perfil e senha de 8 caracteres são obrigatórios.");
     if (
       p.role === "Funcionário" &&
       !entity("employee").some((e) => e.id === p.employeeId)
     )
       throw Error("Vincule um funcionário.");
-    const salt = crypto.randomBytes(16).toString("hex");
+    if (
+      one(
+        "SELECT id FROM users WHERE name=? AND id<>?",
+        name,
+        previous?.id || "",
+      )
+    )
+      throw Error("Já existe um usuário com esse nome.");
+    if (
+      previous?.role === "Administrador" &&
+      p.role !== "Administrador" &&
+      one("SELECT count(*) n FROM users WHERE role='Administrador'").n <= 1
+    )
+      throw Error("Mantenha pelo menos um administrador no sistema.");
+    const photo = p.photo === undefined ? previous?.photo || "" : p.photo;
+    if (
+      typeof photo !== "string" ||
+      (photo &&
+        (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(
+          photo,
+        ) ||
+          photo.length > 700000))
+    )
+      throw Error("Selecione uma foto PNG, JPEG ou WebP de até 500 KB.");
+    if (
+      !Array.isArray(p.departments || []) ||
+      (p.departments || []).some((d) => typeof d !== "string")
+    )
+      throw Error("Departamentos inválidos.");
+    const salt = p.password
+      ? crypto.randomBytes(16).toString("hex")
+      : previous.salt;
+    const password = p.password ? hash(p.password, salt) : previous.password;
+    const id = previous?.id || crypto.randomUUID();
     run(
-      "INSERT INTO users VALUES(?,?,?,?,?,?,?)",
-      crypto.randomUUID(),
-      p.name,
+      "INSERT INTO users(id,name,salt,password,role,employeeId,departments,photo) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,salt=excluded.salt,password=excluded.password,role=excluded.role,employeeId=excluded.employeeId,departments=excluded.departments,photo=excluded.photo",
+      id,
+      name,
       salt,
-      hash(p.password, salt),
+      password,
       p.role,
       p.employeeId || null,
       JSON.stringify(p.departments || []),
+      photo,
     );
-    audit("Usuário criado", { name: p.name, role: p.role });
+    if (id === session.id)
+      Object.assign(session, {
+        name,
+        role: p.role,
+        employeeId: p.employeeId || null,
+        departments: p.departments || [],
+        photo,
+      });
+    audit(previous ? "Usuário atualizado" : "Usuário criado", {
+      id,
+      name,
+      role: p.role,
+    });
     return true;
   }
   if (action === "logo") {
     requireRole("Administrador");
-    const chosen = await dialog.showOpenDialog(win, {
+    const chosen = await showDialog("showOpenDialog", {
       filters: [
         { name: "Imagem PNG ou JPEG", extensions: ["png", "jpg", "jpeg"] },
       ],
@@ -614,6 +908,7 @@ async function request(action, p = {}) {
         worked: r.rows.reduce((s, x) => s + (x.worked || 0), 0),
         extra: r.rows.reduce((s, x) => s + (x.extra || 0), 0),
         late: r.rows.reduce((s, x) => s + (x.late || 0), 0),
+        abono: r.rows.reduce((s, x) => s + (x.abono || 0), 0),
         absences: r.rows.filter((x) => x.absence && !x.pending).length,
       };
     });
@@ -621,7 +916,7 @@ async function request(action, p = {}) {
   }
   if (action === "backup") {
     requireRole("Administrador");
-    const s = await dialog.showSaveDialog(win, {
+    const s = await showDialog("showSaveDialog", {
       defaultPath: "eponto-backup.sqlite",
       filters: [{ name: "SQLite", extensions: ["sqlite"] }],
     });
@@ -632,7 +927,7 @@ async function request(action, p = {}) {
   }
   if (action === "restore") {
     requireRole("Administrador");
-    const s = await dialog.showOpenDialog(win, {
+    const s = await showDialog("showOpenDialog", {
       filters: [{ name: "SQLite", extensions: ["sqlite"] }],
     });
     if (s.canceled) return false;
@@ -650,7 +945,7 @@ async function request(action, p = {}) {
     } finally {
       check.close();
     }
-    const answer = await dialog.showMessageBox(win, {
+    const answer = await showDialog("showMessageBox", {
       type: "warning",
       buttons: ["Cancelar", "Restaurar"],
       defaultId: 0,
@@ -687,7 +982,7 @@ async function request(action, p = {}) {
       .filter((e) => !p.department || e.department === p.department)
       .map((e) => report({ ...p, employeeId: e.id }));
     if (!reports.length) throw Error("Nenhum funcionário no filtro.");
-    const out = await dialog.showSaveDialog(win, {
+    const out = await showDialog("showSaveDialog", {
       defaultPath: "cartoes-ponto.pdf",
       filters: [{ name: "PDF", extensions: ["pdf"] }],
     });
@@ -735,7 +1030,7 @@ async function request(action, p = {}) {
   }
   if (action === "pdf") {
     const content = report(p);
-    const out = await dialog.showSaveDialog(win, {
+    const out = await showDialog("showSaveDialog", {
       defaultPath: "cartao-ponto.pdf",
       filters: [{ name: "PDF", extensions: ["pdf"] }],
     });
@@ -763,7 +1058,7 @@ async function request(action, p = {}) {
   }
   if (action === "excel") {
     const content = report(p);
-    const out = await dialog.showSaveDialog(win, {
+    const out = await showDialog("showSaveDialog", {
       defaultPath: "cartao-ponto.xlsx",
       filters: [{ name: "Excel", extensions: ["xlsx"] }],
     });
@@ -787,6 +1082,7 @@ async function request(action, p = {}) {
       "Extras (min)",
       "Atrasos (min)",
       "Falta e atraso (min)",
+      "Abono (min)",
       "Banco (min)",
       "Saldo (min)",
       "Situação",
@@ -804,9 +1100,10 @@ async function request(action, p = {}) {
         r.extra,
         r.late,
         r.missing,
+        r.abono,
         r.bank,
         r.balance,
-        r.pending ? "Pendente" : "Conferido",
+        r.pending ? "Pendente" : r.justificationLabels || "Conferido",
         r.notes,
       ]);
     sheet.columns.forEach((c) => (c.width = 22));
@@ -842,41 +1139,125 @@ const hh = (n) =>
   n == null
     ? "Pendente"
     : `${n < 0 ? "-" : ""}${String(Math.floor(Math.abs(n) / 60)).padStart(2, "0")}:${String(Math.abs(n) % 60).padStart(2, "0")}`;
+async function requestWithContext(context, action, data) {
+  session = context.session;
+  preview = context.preview;
+  try {
+    return await request(action, data);
+  } finally {
+    context.session = session;
+    context.preview = preview;
+    session = null;
+    preview = [];
+  }
+}
 if (process.env.EPONTO_TEST) {
-  module.exports = { init, request, close: () => db.close() };
-} else
-  app.whenReady().then(() => {
-    init();
-    automaticBackup();
-    setInterval(automaticBackup, 3600000).unref();
-    ipcMain.handle("request", async (_, a, p) => {
-      try {
-        return { ok: true, data: await request(a, p) };
-      } catch (e) {
-        return { ok: false, error: e.message };
-      }
+  module.exports = {
+    init,
+    request,
+    requestWithContext,
+    close: () => db.close(),
+  };
+} else {
+  const desktopMode = process.env.EPONTO_DESKTOP === "1";
+  if (!process.env.EPONTO_DATA)
+    app.setPath("userData", path.join(app.getPath("appData"), "eponto"));
+  let tray, localServer;
+  let openUrl = process.env.EPONTO_DEV
+    ? "http://127.0.0.1:5173"
+    : "http://127.0.0.1:17860";
+  if (!desktopMode && !app.requestSingleInstanceLock()) app.quit();
+  else {
+    app.on("second-instance", () => shell.openExternal(openUrl));
+    app
+      .whenReady()
+      .then(async () => {
+        init();
+        automaticBackup();
+        setInterval(automaticBackup, 3600000).unref();
+        if (!desktopMode) {
+          const { createWebServer } = require("../core/web-server.cjs");
+          localServer = createWebServer({
+            root: path.join(__dirname, "../dist"),
+            execute: requestWithContext,
+            devOrigin: process.env.EPONTO_DEV
+              ? "http://127.0.0.1:5173"
+              : undefined,
+          });
+          try {
+            const url = await localServer.start();
+            if (!process.env.EPONTO_DEV) openUrl = url;
+          } catch (error) {
+            if (error.code === "EADDRINUSE") {
+              try {
+                if (
+                  (await (await fetch("http://127.0.0.1:17860/health")).json())
+                    .application === "eponto"
+                ) {
+                  await shell.openExternal("http://127.0.0.1:17860");
+                  app.quit();
+                  return;
+                }
+              } catch {}
+            }
+            throw error;
+          }
+          tray = new Tray(path.join(__dirname, "../build/icon.ico"));
+          tray.setToolTip("ePonto • Abrir no navegador");
+          tray.setContextMenu(
+            Menu.buildFromTemplate([
+              {
+                label: "Abrir ePonto",
+                click: () => shell.openExternal(openUrl),
+              },
+              { type: "separator" },
+              { label: "Encerrar ePonto", click: () => app.quit() },
+            ]),
+          );
+          tray.on("double-click", () => shell.openExternal(openUrl));
+          await shell.openExternal(openUrl);
+          console.log(`ePonto disponível em ${openUrl}`);
+          return;
+        }
+        ipcMain.handle("request", async (_, a, p) => {
+          try {
+            return { ok: true, data: await request(a, p) };
+          } catch (e) {
+            return { ok: false, error: e.message };
+          }
+        });
+        win = new BrowserWindow({
+          width: 1440,
+          height: 940,
+          minWidth: 1000,
+          minHeight: 700,
+          backgroundColor: "#fafbf8",
+          icon: path.join(__dirname, "../build/icon.ico"),
+          webPreferences: {
+            preload: path.join(__dirname, "preload.cjs"),
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+          },
+        });
+        win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+        win.webContents.on("will-navigate", (event, url) => {
+          if (url !== win.webContents.getURL()) event.preventDefault();
+        });
+        if (process.env.EPONTO_DEV) win.loadURL("http://127.0.0.1:5173");
+        else win.loadFile(path.join(__dirname, "../dist/index.html"));
+      })
+      .catch((error) => {
+        dialog.showErrorBox("Não foi possível abrir o ePonto", error.message);
+        app.quit();
+      });
+    app.on("window-all-closed", () => {
+      if (desktopMode) app.quit();
     });
-    win = new BrowserWindow({
-      width: 1440,
-      height: 940,
-      minWidth: 1000,
-      minHeight: 700,
-      backgroundColor: "#f4f7fb",
-      webPreferences: {
-        preload: path.join(__dirname, "preload.cjs"),
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true,
-      },
+    app.on("before-quit", () => {
+      localServer?.server.close();
+      tray?.destroy();
+      db?.close();
     });
-    win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-    win.webContents.on("will-navigate", (event, url) => {
-      if (url !== win.webContents.getURL()) event.preventDefault();
-    });
-    if (process.env.EPONTO_DEV) win.loadURL("http://127.0.0.1:5173");
-    else win.loadFile(path.join(__dirname, "../dist/index.html"));
-  });
-app.on("window-all-closed", () => {
-  db?.close();
-  app.quit();
-});
+  }
+}

@@ -12,6 +12,7 @@ const groupNames: any = {
 const columns = [
   ["normal", "Total normais", "apuração"],
   ["worked", "Total trabalhado", "apuração"],
+  ["abono", "Abono", "apuração"],
   ["interval", "Intervalo", "apuração"],
   ["night", "Total noturno", "apuração"],
   ["planned", "Horas previstas", "cálculo"],
@@ -22,7 +23,7 @@ const columns = [
   ["bank", "Banco total", "cálculo"],
   ["balance", "Saldo", "cálculo"],
 ] as const;
-export function ApuracaoTable({ report, canManage, onReview }: any) {
+export function ApuracaoTable({ report, canManage, onReview, onJustify }: any) {
   const [groups, setGroups] = useState<any>({
     apuração: true,
     cálculo: false,
@@ -136,6 +137,7 @@ export function ApuracaoTable({ report, canManage, onReview }: any) {
               return (
                 <tr
                   key={r.date}
+                  data-date={r.date}
                   className={
                     r.holiday ? "holiday-row" : r.rest ? "rest-row" : ""
                   }
@@ -174,18 +176,35 @@ export function ApuracaoTable({ report, canManage, onReview }: any) {
                       <i />{" "}
                       {r.pending
                         ? "Revisar"
-                        : r.absence
-                          ? "Falta"
-                          : r.holiday
-                            ? "Feriado"
-                            : r.rest
-                              ? "Folga"
-                              : r.future
-                                ? "Previsto"
-                                : r.extra
-                                  ? "Com extras"
-                                  : "Conferido"}
+                        : r.abono && !r.missing
+                          ? "Abonado"
+                          : r.absence
+                            ? "Falta"
+                            : r.holiday
+                              ? "Feriado"
+                              : r.rest
+                                ? "Folga"
+                                : r.future
+                                  ? "Previsto"
+                                  : r.extra
+                                    ? "Com extras"
+                                    : "Conferido"}
                     </button>
+                    {r.justificationLabels && (
+                      <span className="justification-label">
+                        {r.justificationLabels}
+                      </span>
+                    )}
+                    {canManage && (
+                      <button
+                        className="link justify-day"
+                        type="button"
+                        onClick={() => onJustify(r)}
+                        aria-label={`Ajustes do dia ${r.date}`}
+                      >
+                        Ajustes do dia
+                      </button>
+                    )}
                   </td>
                   <td className="planned-column">
                     {r.expectedTimes

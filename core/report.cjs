@@ -45,6 +45,7 @@ function sheet(report, rows, index, total) {
     ["planned", "Previstas"],
     ["worked", "Trabalhadas"],
     ["normal", "Normais"],
+    ["abono", "Abono"],
     ["interval", "Intervalos"],
     ["night", "Noturnas"],
     ["extra", "Extras"],
@@ -84,13 +85,15 @@ function sheet(report, rows, index, total) {
           ? "Revisar"
           : r.future
             ? "A realizar"
-            : r.holiday
-              ? "Feriado"
-              : r.rest
-                ? "Folga"
-                : r.absence
-                  ? "Falta"
-                  : "";
+            : r.justificationLabels && !r.missing
+              ? r.justificationLabels
+              : r.holiday
+                ? "Feriado"
+                : r.rest
+                  ? "Folga"
+                  : r.absence
+                    ? "Falta"
+                    : "";
         const clock = pairs(r.times)
           .map(
             (pair, i) =>
@@ -102,27 +105,40 @@ function sheet(report, rows, index, total) {
       .join(
         "",
       )}</tbody><tfoot><tr><th colspan="2">${index === total - 1 ? "Total do período" : "Subtotal desta página"}</th>${metrics.map(([key]) => `<th>${pending ? "Pendente" : hh(sum(index === total - 1 ? report.rows : rows, key))}</th>`).join("")}</tr></tfoot></table>
-    <section class="contract"><div class="section-title"><h3>Jornada contratual</h3><p>${esc(schedule?.name || "Não vinculada")}${report.schedules?.length > 1 ? " · Consulte o previsto de cada dia para mudanças de jornada" : ""}</p></div><div class="contract-days">${[
-      1, 2, 3, 4, 5, 6, 0,
-    ]
-      .map((day) => {
-        const d = daySchedule(
-          schedule,
-          `2024-01-${String(day || 7).padStart(2, "0")}`,
-        );
-        return `<div><strong>${weekdays[day]}</strong><span>${
-          d?.working
-            ? pairs(d.times)
-                .map((p) => esc(p.filter(Boolean).join(" - ")))
-                .join("<br>")
-            : "Folga"
-        }</span></div>`;
-      })
-      .join("")}</div></section>
+    <section class="contract"><div class="section-title"><h3>Jornada contratual</h3><p>${esc(schedule?.name || "Não vinculada")}${schedule?.kind === "Cíclica" ? ` · Ciclo de ${schedule.cycle.length} dias · Dia 1: ${esc(date(report.scheduleBindings?.filter((a) => a.scheduleId === schedule.id && a.effective <= report.to).sort((a, b) => b.effective.localeCompare(a.effective))[0]?.cycleStart || schedule.cycleStart))}` : ""}${report.schedules?.length > 1 ? " · Consulte o previsto de cada dia para mudanças de jornada" : ""}</p></div><div class="contract-days">${
+      schedule?.kind === "Cíclica"
+        ? schedule.cycle
+            .map(
+              (row, index) =>
+                `<div><strong>Dia ${index + 1}</strong><span>${
+                  row.times.length
+                    ? pairs(row.times)
+                        .map((p) => esc(p.join(" - ")))
+                        .join("<br>")
+                    : "Folga"
+                }</span></div>`,
+            )
+            .join("")
+        : [1, 2, 3, 4, 5, 6, 0]
+            .map((day) => {
+              const d = daySchedule(
+                schedule,
+                `2024-01-${String(day || 7).padStart(2, "0")}`,
+              );
+              return `<div><strong>${weekdays[day]}</strong><span>${
+                d?.working
+                  ? pairs(d.times)
+                      .map((p) => esc(p.filter(Boolean).join(" - ")))
+                      .join("<br>")
+                  : "Folga"
+              }</span></div>`;
+            })
+            .join("")
+    }</div></section>
     ${
-      rows.some((r) => r.pending || r.reviewed)
+      rows.some((r) => r.pending || r.reviewed || r.justifications?.length)
         ? `<section class="review-notes"><h3>Conferências e observações</h3>${rows
-            .filter((r) => r.pending || r.reviewed)
+            .filter((r) => r.pending || r.reviewed || r.justifications?.length)
             .map(
               (r) =>
                 `<p><b>${date(r.date)}</b> ${r.pending ? "Pendente de revisão. " : ""}${esc(r.notes)}${r.actor ? " <span>· " + esc(r.actor) + "</span>" : ""}</p>`,

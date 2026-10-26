@@ -2,8 +2,6 @@ import React, { useState } from "react";
 import {
   CalendarDays,
   Clock3,
-  ArrowDown,
-  Copy,
   X,
   Trash2,
   Settings2,
@@ -48,7 +46,24 @@ export function ScheduleEditor({
   const [draft, setDraft] = useState<any>(() => ({
     ...initial,
     name: initial?.name || "",
-    kind: "Semanal",
+    kind: initial?.kind || "Semanal",
+    cycleStart: initial?.cycleStart || new Date().toLocaleDateString("sv-SE"),
+    cycle: initial?.cycle || [
+      {
+        day: 0,
+        times: ["08:00", "20:00"],
+        freeLunch: false,
+        compensated: true,
+        neutral: false,
+      },
+      {
+        day: 1,
+        times: [],
+        freeLunch: false,
+        compensated: false,
+        neutral: false,
+      },
+    ],
     active: initial?.active !== false,
     toleranceMode: initial?.toleranceMode || (fresh ? "perPunch" : "category"),
     tolerancePerPunch: initial?.tolerancePerPunch ?? 5,
@@ -79,31 +94,34 @@ export function ScheduleEditor({
   }));
   const [tab, setTab] = useState("Horário"),
     [localError, setLocalError] = useState("");
+  const [cycleModel, setCycleModel] = useState(
+    initial?.cycle ? "personalizado" : "12x36",
+  );
   const set = (key: string, value: any) =>
     setDraft((s: any) => ({ ...s, [key]: value }));
-  const change = (day: number, key: string, value: any) =>
+  const cyclic = draft.kind === "Cíclica";
+  const rows = cyclic ? draft.cycle : draft.week;
+  const rowLabel = (day: number) => (cyclic ? `Dia ${day + 1}` : days[day]);
+  const change = (day: number, key: string, value: any) => {
+    if (cyclic) setCycleModel("personalizado");
     setDraft((s: any) => ({
       ...s,
-      week: s.week.map((r: any) =>
+      [cyclic ? "cycle" : "week"]: s[cyclic ? "cycle" : "week"].map((r: any) =>
         r.day === day ? { ...r, [key]: value } : r,
       ),
     }));
-  const weeklyTotal = draft.week.reduce(
-    (n: number, r: any) => n + total(r.times),
-    0,
-  );
-  const workingDays = draft.week.filter((r: any) =>
-    r.times.some(Boolean),
-  ).length;
+  };
+  const weeklyTotal = rows.reduce((n: number, r: any) => n + total(r.times), 0);
+  const workingDays = rows.filter((r: any) => r.times.some(Boolean)).length;
   return (
-    <div className="overlay">
+    <div className="registration-inline schedule-inline">
       <form
-        className="schedule-editor ep-schedule"
+        className="schedule-editor ep-schedule sheet-editor"
         onSubmit={(e) => {
           e.preventDefault();
           setLocalError("");
           if (
-            draft.week.some((r: any) => {
+            rows.some((r: any) => {
               const last = r.times.findLastIndex((t: string) => !!t);
               return r.times.slice(0, last + 1).some((t: string) => !t);
             })
@@ -117,22 +135,31 @@ export function ScheduleEditor({
           onSave({
             ...draft,
             id: linked ? undefined : draft.id,
-            days: draft.week
-              .filter((r: any) => r.times.some(Boolean))
-              .map((r: any) => r.day),
-            week: draft.week.map((r: any) => ({
-              ...r,
-              times: r.times.filter(Boolean),
-            })),
+            days: cyclic
+              ? []
+              : draft.week
+                  .filter((r: any) => r.times.some(Boolean))
+                  .map((r: any) => r.day),
+            week: cyclic
+              ? undefined
+              : draft.week.map((r: any) => ({
+                  ...r,
+                  times: r.times.filter(Boolean),
+                })),
+            cycle: cyclic
+              ? draft.cycle.map((r: any) => ({
+                  ...r,
+                  times: r.times.filter(Boolean),
+                }))
+              : undefined,
+            cycleStart: cyclic ? draft.cycleStart : undefined,
           });
         }}
       >
         <div className="schedule-heading">
           <div>
             <span className="eyebrow">EPONTO / JORNADAS</span>
-            <h2>
-              {initial?.id ? "Editar jornada" : "Organize a semana de trabalho"}
-            </h2>
+            <h2>{initial?.id ? "Editar jornada" : "Nova jornada"}</h2>
           </div>
           <button
             type="button"
@@ -143,38 +170,30 @@ export function ScheduleEditor({
             <X size={20} />
           </button>
         </div>
+        <div
+          className="sheet-tabs"
+          role="tablist"
+          aria-label="Configuração da jornada"
+        >
+          {[
+            ["Horário", "Horários", CalendarDays],
+            ["Parâmetros básicos", "Regras de apuração", Settings2],
+            ["Tolerâncias", "Tolerâncias", ShieldCheck],
+          ].map(([value, label, Icon]: any) => (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === value}
+              key={value}
+              className={tab === value ? "selected" : ""}
+              onClick={() => setTab(value)}
+            >
+              <Icon size={16} />
+              {label}
+            </button>
+          ))}
+        </div>
         <div className="schedule-layout">
-          <aside className="schedule-rail">
-            <div className="weekly-summary">
-              <Clock3 size={22} />
-              <small>CARGA SEMANAL</small>
-              <strong>
-                {hh(weeklyTotal)}
-                <span>h</span>
-              </strong>
-              <p>{workingDays} dias de trabalho</p>
-            </div>
-            <div className="schedule-tabs">
-              {[
-                ["Horário", "Semana de trabalho", CalendarDays],
-                ["Parâmetros básicos", "Como apurar", Settings2],
-                ["Tolerâncias", "Tolerâncias", ShieldCheck],
-              ].map(([value, label, Icon]: any) => (
-                <button
-                  type="button"
-                  key={value}
-                  onClick={() => setTab(value)}
-                  className={tab === value ? "selected" : ""}
-                >
-                  <Icon size={17} />
-                  {label}
-                </button>
-              ))}
-            </div>
-            <p className="rail-help">
-              Uma semana bem definida deixa a conferência do ponto mais simples.
-            </p>
-          </aside>
           <div className="schedule-body">
             {(error || localError) && (
               <div className="error">{localError || error}</div>
@@ -191,8 +210,13 @@ export function ScheduleEditor({
               </label>
               <label>
                 Repetição
-                <select value="Semanal" onChange={() => {}}>
+                <select
+                  value={draft.kind}
+                  onChange={(e) => set("kind", e.target.value)}
+                  aria-label="Repetição"
+                >
                   <option>Semanal</option>
+                  <option>Cíclica</option>
                 </select>
               </label>
               <fieldset>
@@ -215,132 +239,248 @@ export function ScheduleEditor({
                 </label>
               </fieldset>
             </div>
-            {tab === "Horário" && (
-              <div className="weekly-days">
-                <div className="week-section-title">
-                  <h3>Horários de cada dia</h3>
-                  <span>Até três períodos por dia</span>
-                </div>
-                {[1, 2, 3, 4, 5, 6, 0].map((day, i) => {
-                  const row = draft.week.find((r: any) => r.day === day),
-                    hasWork = row.times.some(Boolean);
-                  return (
-                    <section
-                      className={"schedule-day " + (!hasWork ? "day-off" : "")}
-                      key={day}
-                    >
-                      <div className="schedule-day-title">
-                        <div className="day-letter">
-                          {["D", "S", "T", "Q", "Q", "S", "S"][day]}
-                        </div>
-                        <div>
-                          <h4>
-                            {
-                              [
-                                "Domingo",
-                                "Segunda-feira",
-                                "Terça-feira",
-                                "Quarta-feira",
-                                "Quinta-feira",
-                                "Sexta-feira",
-                                "Sábado",
-                              ][day]
-                            }
-                          </h4>
-                          <span>
-                            {hasWork ? "Expediente" : "Sem expediente"}
-                          </span>
-                        </div>
-                        <b>{hh(total(row.times))}</b>
-                        <div className="day-actions">
-                          <button
-                            type="button"
-                            title="Copiar horários para o próximo dia"
-                            disabled={i === 6}
-                            onClick={() => {
-                              const next = [1, 2, 3, 4, 5, 6, 0][i + 1];
-                              setDraft((s: any) => ({
-                                ...s,
-                                week: s.week.map((r: any) =>
-                                  r.day === next
-                                    ? {
-                                        ...row,
-                                        day: next,
-                                        times: [...row.times],
-                                      }
-                                    : r,
-                                ),
-                              }));
-                            }}
-                          >
-                            <ArrowDown size={15} />
-                          </button>
-                          <button
-                            type="button"
-                            title="Limpar horários do dia"
-                            onClick={() => change(day, "times", [])}
-                          >
-                            <Trash2 size={15} />
-                          </button>
-                        </div>
-                      </div>
-                      <div className="day-periods">
-                        {[0, 1, 2].map((pair) => (
-                          <div className="period-pair" key={pair}>
-                            <span>{pair + 1}º período</span>
-                            <div>
-                              {[pair * 2, pair * 2 + 1].map((index, j) => (
-                                <React.Fragment key={index}>
-                                  {j === 1 && (
-                                    <span className="period-to">até</span>
-                                  )}
-                                  <label>
-                                    <span>{j ? "Saída" : "Entrada"}</span>
-                                    <input
-                                      type="time"
-                                      aria-label={`${days[day]} ${j ? "Saída" : "Entrada"} ${pair + 1}`}
-                                      value={row.times[index] || ""}
-                                      onChange={(e) => {
-                                        const times = Array.from(
-                                          { length: 6 },
-                                          (_, j) => row.times[j] || "",
-                                        );
-                                        times[index] = e.target.value;
-                                        change(day, "times", times);
-                                      }}
-                                    />
-                                  </label>
-                                </React.Fragment>
-                              ))}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                      <div className="day-rules">
-                        {[
-                          ["freeLunch", "Almoço livre"],
-                          ["compensated", "Compensação diária"],
-                          ["neutral", "Dia neutro"],
-                        ].map(([key, label]) => (
-                          <label
-                            key={key}
-                            className={row[key] ? "enabled" : ""}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={!!row[key]}
-                              onChange={(e) =>
-                                change(day, key, e.target.checked)
-                              }
-                            />
-                            {label}
-                          </label>
-                        ))}
-                      </div>
-                    </section>
-                  );
-                })}
+            {cyclic && (
+              <div className="cycle-settings">
+                <label>
+                  Modelo
+                  <select
+                    value={cycleModel}
+                    onChange={(e) => {
+                      setCycleModel(e.target.value);
+                      if (e.target.value === "12x36")
+                        set("cycle", [
+                          {
+                            day: 0,
+                            times: ["08:00", "20:00"],
+                            freeLunch: false,
+                            compensated: true,
+                            neutral: false,
+                          },
+                          {
+                            day: 1,
+                            times: [],
+                            freeLunch: false,
+                            compensated: false,
+                            neutral: false,
+                          },
+                        ]);
+                    }}
+                  >
+                    <option value="personalizado">Personalizado</option>
+                    <option value="12x36">
+                      12×36 (1 dia de trabalho / 1 de folga)
+                    </option>
+                  </select>
+                </label>
+                <label>
+                  Dias no ciclo
+                  <input
+                    type="number"
+                    min={2}
+                    max={31}
+                    value={draft.cycle.length}
+                    onChange={(e) => {
+                      const count = Number(e.target.value);
+                      setCycleModel("personalizado");
+                      if (Number.isInteger(count) && count >= 2 && count <= 31)
+                        set(
+                          "cycle",
+                          Array.from(
+                            { length: count },
+                            (_, day) =>
+                              draft.cycle[day] || {
+                                day,
+                                times: [],
+                                freeLunch: false,
+                                compensated: false,
+                                neutral: false,
+                              },
+                          ),
+                        );
+                    }}
+                  />
+                </label>
+                <label>
+                  Início do ciclo (Dia 1)
+                  <input
+                    type="date"
+                    required
+                    value={draft.cycleStart}
+                    onChange={(e) => set("cycleStart", e.target.value)}
+                  />
+                </label>
+                <p>
+                  O ciclo se repete a cada {draft.cycle.length} dias. No vínculo
+                  do funcionário, ajuste a data do Dia 1 para alternar as
+                  equipes. Na escala 12×36, use datas consecutivas para os dois
+                  vigilantes.
+                </p>
               </div>
+            )}
+            {tab === "Horário" && (
+              <section className="schedule-sheet-section">
+                <div className="sheet-summary">
+                  <span>
+                    <Clock3 size={16} />{" "}
+                    {cyclic ? "Carga por ciclo" : "Carga semanal"}{" "}
+                    <strong>{hh(weeklyTotal)}</strong>
+                  </span>
+                  <span>
+                    {workingDays} {workingDays === 1 ? "dia" : "dias"} de
+                    trabalho
+                  </span>
+                </div>
+                <div className="schedule-sheet-scroll">
+                  <table className="schedule-sheet">
+                    <caption className="sr-only">
+                      Horários e regras por dia da semana
+                    </caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Dia</th>
+                        {[0, 1, 2].map((pair) => (
+                          <React.Fragment key={pair}>
+                            <th scope="col">Entrada {pair + 1}</th>
+                            <th scope="col">Saída {pair + 1}</th>
+                          </React.Fragment>
+                        ))}
+                        <th scope="col">Total</th>
+                        <th scope="col">
+                          Almoço
+                          <br />
+                          livre
+                        </th>
+                        <th scope="col">
+                          Compensação
+                          <br />
+                          diária
+                        </th>
+                        <th scope="col">
+                          Dia
+                          <br />
+                          neutro
+                        </th>
+                        <th scope="col">
+                          <span className="sr-only">Ações</span>
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(cyclic
+                        ? rows.map((r: any) => r.day)
+                        : [1, 2, 3, 4, 5, 6, 0]
+                      ).map((day: number) => {
+                        const row = rows.find((r: any) => r.day === day);
+                        const hasWork = row.times.some(Boolean);
+                        return (
+                          <tr
+                            key={day}
+                            className={hasWork ? "" : "sheet-day-off"}
+                          >
+                            <th scope="row">{rowLabel(day)}</th>
+                            {Array.from({ length: 6 }, (_, index) => (
+                              <td key={index}>
+                                <input
+                                  type="time"
+                                  aria-label={`${rowLabel(day)} ${index % 2 ? "Saída" : "Entrada"} ${Math.floor(index / 2) + 1}`}
+                                  value={row.times[index] || ""}
+                                  disabled={busy}
+                                  onChange={(e) => {
+                                    const times = Array.from(
+                                      { length: 6 },
+                                      (_, j) => row.times[j] || "",
+                                    );
+                                    times[index] = e.target.value;
+                                    change(day, "times", times);
+                                  }}
+                                />
+                              </td>
+                            ))}
+                            <td className="sheet-total">
+                              {hh(total(row.times))}
+                            </td>
+                            {[
+                              ["freeLunch", "Almoço livre"],
+                              ["compensated", "Compensação diária"],
+                              ["neutral", "Dia neutro"],
+                            ].map(([key, label]) => (
+                              <td key={key}>
+                                <input
+                                  type="checkbox"
+                                  aria-label={`${rowLabel(day)} ${label}`}
+                                  checked={!!row[key]}
+                                  disabled={busy}
+                                  onChange={(e) =>
+                                    change(day, key, e.target.checked)
+                                  }
+                                />
+                              </td>
+                            ))}
+                            <td>
+                              <button
+                                type="button"
+                                className="icon"
+                                title={`Limpar horários de ${rowLabel(day)}`}
+                                aria-label={`Limpar horários de ${rowLabel(day)}`}
+                                disabled={busy || !hasWork}
+                                onClick={() => change(day, "times", [])}
+                              >
+                                <Trash2 size={15} />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                    <tfoot>
+                      <tr>
+                        <th scope="row" colSpan={7}>
+                          {cyclic ? "Total do ciclo" : "Total semanal"}
+                        </th>
+                        <td className="sheet-total">{hh(weeklyTotal)}</td>
+                        <td colSpan={4} />
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+                <p className="sheet-help">
+                  Preencha as entradas e saídas em sequência. Deixe os horários
+                  vazios nos dias de folga.
+                </p>
+                {cyclic &&
+                  draft.cycleStart &&
+                  Number.isFinite(
+                    Date.parse(draft.cycleStart + "T12:00:00Z"),
+                  ) && (
+                    <div className="cycle-preview" aria-label="Prévia do ciclo">
+                      {Array.from({ length: 8 }, (_, i) => {
+                        const date = new Date(draft.cycleStart + "T12:00:00Z");
+                        date.setUTCDate(date.getUTCDate() + i);
+                        const row = draft.cycle[i % draft.cycle.length];
+                        return (
+                          <div
+                            key={i}
+                            className={
+                              row.times.some(Boolean) ? "work" : "rest"
+                            }
+                          >
+                            <span>
+                              {date.toLocaleDateString("pt-BR", {
+                                day: "2-digit",
+                                month: "2-digit",
+                                timeZone: "UTC",
+                              })}
+                            </span>
+                            <strong>
+                              {row.times.some(Boolean) ? "Trabalho" : "Folga"}
+                            </strong>
+                            <small>Dia {(i % draft.cycle.length) + 1}</small>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+              </section>
             )}
             {tab === "Parâmetros básicos" && (
               <div className="parameter-info">
@@ -443,19 +583,6 @@ export function ScheduleEditor({
           </div>
         </div>
         <div className="schedule-footer">
-          <button
-            type="button"
-            className="secondary"
-            onClick={() =>
-              setDraft((s: any) => ({
-                ...s,
-                id: undefined,
-                name: s.name + " (cópia)",
-              }))
-            }
-          >
-            <Copy size={15} /> Copiar horário
-          </button>
           <div>
             <button type="button" className="secondary" onClick={onClose}>
               Cancelar

@@ -37,7 +37,21 @@ Module._load = function (name, ...args) {
 const service = require("../electron/main.cjs");
 Module._load = loader;
 service.init();
-const call = service.request;
+// Fictional test accounts accept the test document; production requires the user's explicit action.
+const call = async (action, data) => {
+  const result = await service.request(action, data);
+  if (action === "login") {
+    const terms = require("../core/terms.cjs");
+    await service.request("acceptTerms", {
+      version: terms.version,
+      documentHash: terms.documentHash,
+      fullName: "Pessoa fictícia de teste",
+      cpf: "12345678909",
+      agreed: true,
+    });
+  }
+  return result;
+};
 after(() => {
   service.close();
   fs.rmSync(dir, { recursive: true, force: true });
@@ -280,4 +294,518 @@ test("fluxo integrado SQLite, importação idempotente, histórico, exportação
   assert.equal((await call("status")).session, null);
   await call("login", { name: "admin", password: "test-123456789" });
   assert.equal((await call("state")).records.length, 16);
+});
+
+test("ciclo 12×36: vínculos individuais, apuração, feriado, histórico, cartão e restauração", async () => {
+  await call("login", { name: "admin", password: "test-123456789" });
+  const scheduleId = await call("save", {
+    type: "schedule",
+    data: {
+      name: "Vigilantes 12×36",
+      kind: "Cíclica",
+      cycleStart: "2026-10-01",
+      cycle: [
+        { day: 0, times: ["08:00", "20:00"], compensated: true },
+        { day: 1, times: [] },
+      ],
+    },
+  });
+  await assert.rejects(
+    call("save", {
+      type: "employee",
+      data: { name: "Sem início", clockId: "9000", scheduleId },
+    }),
+    /início do ciclo/,
+  );
+  const a = await call("save", {
+    type: "employee",
+    data: {
+      name: "Vigilante A",
+      clockId: "9001",
+      scheduleId,
+      cycleStart: "2026-10-01",
+      admission: "2026-10-01",
+    },
+  });
+  const b = await call("save", {
+    type: "employee",
+    data: {
+      name: "Vigilante B",
+      clockId: "9002",
+      scheduleId,
+      cycleStart: "2026-10-02",
+      admission: "2026-10-01",
+    },
+  });
+  await call("save", {
+    type: "holiday",
+    data: { name: "Feriado teste", date: "2026-10-01" },
+  });
+  const params = { from: "2026-10-01", to: "2026-10-08" };
+  let ar = await call("report", { employeeId: a, ...params });
+  let br = await call("report", { employeeId: b, ...params });
+  assert.deepEqual(
+    ar.rows.map((r) => r.planned),
+    [720, 0, 720, 0, 720, 0, 720, 0],
+  );
+  assert.deepEqual(
+    br.rows.map((r) => r.planned),
+    [0, 720, 0, 720, 0, 720, 0, 720],
+  );
+  assert.equal(ar.rows[0].absence, true);
+  assert.equal(br.rows[0].rest, true);
+  await call("adjust", {
+    employeeId: a,
+    date: "2026-10-01",
+    times: ["08:00", "20:00"],
+    reason: "Conferência do plantão",
+  });
+  ar = await call("report", { employeeId: a, ...params });
+  assert.equal(ar.rows[0].worked, 720);
+  assert.equal(ar.rows[0].normal, 720);
+  selected = path.join(dir, "plantao-ciclico.txt");
+  fs.writeFileSync(
+    selected,
+    "No\tTMNo\tEnNo\tName\tGMNo\tMode\tDateTime\n1\t1\t9001\t\t0\t1\t2026/10/03 08:00:00\n2\t1\t9001\t\t0\t1\t2026/10/03 20:00:00\n",
+  );
+  await call("preview");
+  await call("import");
+  ar = await call("report", { employeeId: a, ...params });
+  assert.equal(ar.rows[2].pending, false);
+  assert.equal(ar.rows[2].worked, 720);
+  assert.equal(ar.rows[2].normal, 720);
+  await assert.rejects(
+    call("save", {
+      type: "assignment",
+      data: { employeeId: b, scheduleId, effective: "2026-10-05" },
+    }),
+    /início do ciclo/,
+  );
+  await call("save", {
+    type: "assignment",
+    data: {
+      employeeId: b,
+      scheduleId,
+      effective: "2026-10-05",
+      cycleStart: "2026-10-05",
+    },
+  });
+  br = await call("report", { employeeId: b, ...params });
+  assert.deepEqual(
+    br.rows.map((r) => r.planned),
+    [0, 720, 0, 720, 720, 0, 720, 0],
+  );
+  const preview = await call("reportPreview", { employeeId: a, ...params });
+  assert.ok(preview.html.includes("Ciclo de 2 dias"));
+  assert.ok(preview.html.includes("Dia 1: 01/10/2026"));
+  assert.ok(preview.html.includes("Dia 2"));
+  savePath = path.join(dir, "cyclic-backup.sqlite");
+  await call("backup");
+  selected = savePath;
+  await call("restore");
+  await call("login", { name: "admin", password: "test-123456789" });
+  const restored = await call("report", { employeeId: b, ...params });
+  assert.deepEqual(
+    restored.rows.map((r) => r.planned),
+    br.rows.map((r) => r.planned),
+  );
+});
+
+test("dados DEMO preenchem relatórios com atrasos, extras, faltas, pendências e vigilantes alternados sem duplicar", async () => {
+  const { seedDemo } = require("../scripts/seed-demo.cjs");
+  const options = {
+    database: process.env.EPONTO_DATA,
+    from: "2026-10-01",
+    to: "2026-10-24",
+    outputDir: path.join(dir, "demo"),
+  };
+  const seeded = seedDemo(options);
+  assert.equal(seeded.employees, 6);
+  assert.ok(seeded.punches > 300);
+  assert.ok(fs.existsSync(seeded.backupPath));
+  const state = await call("state");
+  const getReport = (name) =>
+    call("report", {
+      employeeId: state.employees.find((e) => e.name.startsWith(name)).id,
+      from: options.from,
+      to: options.to,
+    });
+  const ana = await getReport("Ana Martins");
+  const bruno = await getReport("Bruno Costa");
+  const carla = await getReport("Carla Souza");
+  const diego = await getReport("Diego Almeida");
+  const joao = await getReport("João Pereira");
+  const pedro = await getReport("Pedro Santos");
+  assert.equal(ana.rows.find((r) => r.date === "2026-10-05").worked, 480);
+  assert.equal(bruno.rows.find((r) => r.date === "2026-10-05").late, 18);
+  assert.equal(bruno.rows.find((r) => r.date === "2026-10-07").extra, 45);
+  assert.equal(bruno.rows.find((r) => r.date === "2026-10-14").absence, true);
+  assert.equal(carla.rows.find((r) => r.date === "2026-10-22").pending, true);
+  assert.equal(diego.rows.find((r) => r.date === "2026-10-10").pending, true);
+  assert.ok(joao.rows.every((r, i) => r.rest !== pedro.rows[i].rest));
+  assert.equal(seedDemo(options).alreadyCreated, true);
+  assert.equal((await call("state")).records.length, state.records.length);
+  const preview = await call("reportPreview", {
+    employeeId: ana.employee.id,
+    from: options.from,
+    to: options.to,
+  });
+  assert.ok(preview.html.includes("Ana Martins [DEMO]"));
+});
+
+test("justificativas: férias inclusivas, abono parcial, histórico, fechamento, exportação e permissões", async () => {
+  await call("login", { name: "admin", password: "test-123456789" });
+  let state = await call("state");
+  assert.ok(state.reasons.some((r) => r.id === "reason-vacation"));
+  const scheduleId = state.schedules.find(
+    (s) => s.name === "Comercial 44h [DEMO]",
+  ).id;
+  const employeeId = await call("save", {
+    type: "employee",
+    data: {
+      name: "Teste de afastamentos",
+      clockId: "92001",
+      department: "Produção",
+      admission: "2026-10-01",
+      scheduleId,
+    },
+  });
+  const reportDay = async (date) =>
+    (await call("report", { employeeId, from: date, to: date })).rows[0];
+  const vacation = await call("justify", {
+    employeeId,
+    reasonId: "reason-vacation",
+    from: "2026-10-02",
+    to: "2026-10-05",
+    notes: "Férias programadas teste",
+  });
+  const r = await call("report", {
+    employeeId,
+    from: "2026-10-02",
+    to: "2026-10-05",
+  });
+  assert.deepEqual(
+    r.rows.map((x) => x.abono),
+    [480, 240, 0, 480],
+  );
+  assert.ok(
+    r.rows.every((x) => x.missing === 0 && x.worked === 0 && !x.absence),
+  );
+  const vacationReason = state.reasons.find((r) => r.id === "reason-vacation");
+  await call("save", {
+    type: "reason",
+    data: { ...vacationReason, paid: false, name: "Férias novas regras" },
+  });
+  assert.equal((await reportDay("2026-10-02")).abono, 480);
+  assert.equal((await reportDay("2026-10-02")).justificationLabels, "Férias");
+  const html = (
+    await call("reportPreview", {
+      employeeId,
+      from: "2026-10-02",
+      to: "2026-10-05",
+    })
+  ).html;
+  assert.ok(html.includes("Abono"));
+  assert.ok(html.includes("Férias programadas teste"));
+  await call("cancelJustification", {
+    id: vacation,
+    reason: "Correção do período de férias",
+  });
+  assert.equal((await reportDay("2026-10-02")).missing, 480);
+  assert.ok(
+    (await call("state")).leaves.find((l) => l.id === vacation).canceled,
+  );
+  await call("adjust", {
+    employeeId,
+    date: "2026-10-06",
+    times: ["08:00", "12:00"],
+    reason: "Batidas da manhã conferidas",
+  });
+  await call("justify", {
+    employeeId,
+    reasonId: "reason-hours",
+    from: "2026-10-06",
+    to: "2026-10-06",
+    minutes: 240,
+    notes: "Reunião escolar",
+  });
+  const partial = await reportDay("2026-10-06");
+  assert.equal(partial.abono, 240);
+  assert.equal(partial.worked, 240);
+  assert.equal(partial.missing, 0);
+  selected = path.join(dir, "abono-parcial-original.txt");
+  fs.writeFileSync(
+    selected,
+    "No\tTMNo\tEnNo\tName\tGMNo\tMode\tDateTime\n1\t1\t92001\t\t0\t1\t2026/10/09 08:00:00\n2\t1\t92001\t\t0\t1\t2026/10/09 12:00:00\n",
+  );
+  await call("preview");
+  await call("import");
+  assert.equal((await reportDay("2026-10-09")).pending, true);
+  const originalAbono = await call("justify", {
+    employeeId,
+    reasonId: "reason-hours",
+    from: "2026-10-09",
+    to: "2026-10-09",
+    minutes: 240,
+    notes: "Reunião escolar com batidas reais de manhã",
+  });
+  const originalPartial = await reportDay("2026-10-09");
+  assert.equal(originalPartial.pending, false);
+  assert.equal(originalPartial.abono, 240);
+  assert.equal(originalPartial.worked, 240);
+  assert.equal(originalPartial.missing, 0);
+  await call("cancelJustification", {
+    id: originalAbono,
+    reason: "Teste de retorno à revisão",
+  });
+  assert.equal((await reportDay("2026-10-09")).pending, true);
+  await call("adjust", {
+    employeeId,
+    date: "2026-10-07",
+    times: ["10:00", "12:00", "14:00", "16:00"],
+    reason: "Conferido",
+  });
+  for (let i = 0; i < 2; i++)
+    await call("justify", {
+      employeeId,
+      reasonId: "reason-period",
+      from: "2026-10-07",
+      to: "2026-10-07",
+      startTime: "16:00",
+      endTime: "18:00",
+      notes: "Período autorizado",
+    });
+  const interval = await reportDay("2026-10-07");
+  assert.equal(interval.abono, 120);
+  assert.equal(interval.missing, 120);
+  assert.equal(interval.late, 120);
+  assert.equal(interval.early, 0);
+  await assert.rejects(
+    call("justify", {
+      employeeId,
+      reasonId: "reason-hours",
+      from: "2026-10-07",
+      to: "2026-10-08",
+      minutes: 240,
+      notes: "Teste",
+    }),
+    /único dia/,
+  );
+  await call("justify", {
+    employeeId,
+    reasonId: "reason-medical",
+    from: "2026-11-02",
+    to: "2026-11-03",
+    notes: "Atestado futuro",
+  });
+  await call("closure", {
+    month: "2026-11",
+    closed: true,
+    reason: "Teste de bloqueio",
+  });
+  await assert.rejects(
+    call("justify", {
+      employeeId,
+      reasonId: "reason-medical",
+      from: "2026-10-31",
+      to: "2026-11-01",
+      notes: "Cruza competência",
+    }),
+    /fechada/,
+  );
+  const futureLeave = (await call("state")).leaves.find(
+    (l) => l.notes === "Atestado futuro",
+  );
+  await assert.rejects(
+    call("cancelJustification", { id: futureLeave.id, reason: "Teste" }),
+    /fechada/,
+  );
+  await call("closure", {
+    month: "2026-11",
+    closed: false,
+    reason: "Fim do teste",
+  });
+  await call("user", {
+    name: "gestor-just",
+    password: "gestor-123456789",
+    role: "RH/Gestor",
+    departments: ["Produção"],
+  });
+  await call("user", {
+    name: "func-just",
+    password: "func-123456789",
+    role: "Funcionário",
+    employeeId: state.employees.find((e) => e.department === "Outro").id,
+  });
+  await call("login", { name: "gestor-just", password: "gestor-123456789" });
+  const outside = state.employees.find((e) => e.department === "Outro");
+  await assert.rejects(
+    call("justify", {
+      employeeId: outside.id,
+      reasonId: "reason-medical",
+      from: "2026-10-02",
+      to: "2026-10-02",
+      notes: "Teste",
+    }),
+    /acesso/,
+  );
+  await assert.rejects(
+    call("save", {
+      type: "reason",
+      data: { name: "Motivo restrito", mode: "days", active: true, paid: true },
+    }),
+    /autorizada/,
+  );
+  await call("justify", {
+    employeeId,
+    reasonId: "reason-medical",
+    from: "2026-10-08",
+    to: "2026-10-08",
+    notes: "Atestado por gestor autorizado",
+  });
+  await call("login", { name: "func-just", password: "func-123456789" });
+  assert.ok(
+    (await call("state")).leaves.every((l) => l.employeeId !== employeeId),
+  );
+  await assert.rejects(
+    call("justify", {
+      employeeId,
+      reasonId: "reason-medical",
+      from: "2026-10-08",
+      to: "2026-10-08",
+      notes: "Sem permissão",
+    }),
+    /autorizada/,
+  );
+  await call("login", { name: "admin", password: "test-123456789" });
+});
+
+test("usuários permitem editar nome, perfil, senha e foto sem expor credenciais", async () => {
+  await call("login", { name: "admin", password: "test-123456789" });
+  const admin = (await call("state")).users.find((u) => u.name === "admin");
+  await assert.rejects(
+    call("user", { ...admin, role: "RH/Gestor" }),
+    /pelo menos um administrador/,
+  );
+  await call("user", {
+    name: "foto-teste",
+    password: "FotoTeste123",
+    role: "RH/Gestor",
+    departments: [],
+  });
+  const user = (await call("state")).users.find((u) => u.name === "foto-teste");
+  const photo =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jD1sAAAAASUVORK5CYII=";
+  await call("user", {
+    ...user,
+    name: "foto-editada",
+    photo,
+    departments: ["Portaria"],
+    password: "",
+  });
+  const edited = (await call("state")).users.find((u) => u.id === user.id);
+  assert.equal(edited.photo, photo);
+  assert.deepEqual(edited.departments, ["Portaria"]);
+  assert.equal(edited.password, undefined);
+  assert.equal(edited.salt, undefined);
+  await assert.rejects(
+    call("user", { ...edited, photo: "data:image/svg+xml;base64,PHN2Zz4=" }),
+    /foto PNG/,
+  );
+  await assert.rejects(
+    call("user", { ...edited, password: "123" }),
+    /8 caracteres/,
+  );
+  await assert.rejects(call("user", { ...edited, name: "admin" }), /Já existe/);
+  await assert.rejects(
+    call("user", { ...edited, id: "inexistente" }),
+    /não encontrado/,
+  );
+  const session = await call("login", {
+    name: "foto-editada",
+    password: "FotoTeste123",
+  });
+  assert.equal(session.photo, photo);
+  await assert.rejects(call("user", { ...edited, photo: "" }), /não autorizada/);
+  await call("login", { name: "admin", password: "test-123456789" });
+  await call("user", { ...edited, password: "NovaFoto123", photo: "" });
+  await assert.rejects(
+    call("login", { name: "foto-editada", password: "FotoTeste123" }),
+    /senha inválidos/,
+  );
+  assert.equal(
+    (await call("login", { name: "foto-editada", password: "NovaFoto123" }))
+      .photo,
+    "",
+  );
+  await call("login", { name: "admin", password: "test-123456789" });
+});
+
+test("termos exigem aceite explícito, guardam versão e integridade por conta e persistem no login", async () => {
+  await call("login", { name: "admin", password: "test-123456789" });
+  await call("user", {
+    name: "termos-teste",
+    password: "SenhaTermos123",
+    role: "RH/Gestor",
+    departments: [],
+  });
+  const raw = service.request;
+  await raw("logout");
+  const login = await raw("login", {
+    name: "termos-teste",
+    password: "SenhaTermos123",
+  });
+  assert.equal(login.termsAccepted, false);
+  await assert.rejects(raw("state"), /termos de uso/);
+  const terms = await raw("terms");
+  assert.equal(terms.license, "MIT");
+  assert.equal(terms.sections.length, 3);
+  assert.ok(terms.licenseText.includes("and/or sell"));
+  assert.ok(terms.licenseText.includes("WITHOUT WARRANTY OF ANY KIND"));
+  assert.ok(!terms.text.includes("É proibido vender"));
+  assert.equal(terms.consent, undefined);
+  const data = {
+    version: terms.version,
+    documentHash: terms.documentHash,
+    fullName: "Usuário fictício de consentimento",
+    cpf: "123.456.789-09",
+    agreed: true,
+  };
+  await assert.rejects(
+    raw("acceptTerms", { ...data, agreed: false }),
+    /concordância/,
+  );
+  await assert.rejects(
+    raw("acceptTerms", { ...data, version: "desatualizada" }),
+    /concordância/,
+  );
+  await assert.rejects(
+    raw("acceptTerms", { ...data, documentHash: "alterado" }),
+    /concordância/,
+  );
+  await assert.rejects(
+    raw("acceptTerms", { ...data, fullName: " " }),
+    /concordância/,
+  );
+  for (const cpf of [undefined, "11111111111", "12345678900", "1234567890"]) {
+    await assert.rejects(raw("acceptTerms", { ...data, cpf }), /CPF válido/);
+  }
+  const record = await raw("acceptTerms", data);
+  assert.equal(record.cpfMasked, "***.***.***-09");
+  assert.equal(record.cpf, undefined);
+  assert.equal(record.fullName, data.fullName);
+  assert.equal(record.documentHash, terms.documentHash);
+  assert.deepEqual(
+    await raw("acceptTerms", { ...data, fullName: "Outro nome" }),
+    record,
+  );
+  assert.ok((await raw("state")).employees.length > 0);
+  await raw("logout");
+  assert.equal(
+    (await raw("login", { name: "termos-teste", password: "SenhaTermos123" }))
+      .termsAccepted,
+    true,
+  );
+  assert.equal((await raw("terms")).consent.fullName, data.fullName);
+  await call("login", { name: "admin", password: "test-123456789" });
 });

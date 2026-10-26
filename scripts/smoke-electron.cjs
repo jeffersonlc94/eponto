@@ -3,6 +3,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 const assert = require("node:assert/strict");
+// Keep captures reliable on Windows desktops without an active GPU surface.
+app.disableHardwareAcceleration();
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "eponto-electron-"));
 process.env.EPONTO_DATA = path.join(dir, "smoke.sqlite");
 app.setPath("userData", dir);
@@ -30,10 +32,18 @@ app.once("browser-window-created", (_, win) => {
   });
   win.webContents.once("did-finish-load", async () => {
     try {
-      const invoke = (a, p) =>
-        win.webContents.executeJavaScript(
+      const invoke = async (a, p) => {
+        const result = await win.webContents.executeJavaScript(
           `window.api.call(${JSON.stringify(a)},${JSON.stringify(p || {})})`,
         );
+        if (a === "login" && result.ok) {
+          const terms = require("../core/terms.cjs");
+          await win.webContents.executeJavaScript(
+            `window.api.call('acceptTerms',${JSON.stringify({ version: terms.version, documentHash: terms.documentHash, fullName: "Pessoa fictícia smoke", cpf: "12345678909", agreed: true })})`,
+          );
+        }
+        return result;
+      };
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       await wait(500);
       assert.ok(
@@ -142,7 +152,26 @@ app.once("browser-window-created", (_, win) => {
       let body = await win.webContents.executeJavaScript(
         "document.body.innerText",
       );
-      assert.ok(body.includes("Sua jornada, em dia."), body);
+      assert.equal(
+        await win.webContents.executeJavaScript(
+          "document.querySelector('main h1').textContent",
+        ),
+        "Dashboard",
+      );
+      await win.webContents.executeJavaScript(
+        "document.querySelector('.sidebar-toggle').click()",
+      );
+      await wait(100);
+      assert.equal(
+        await win.webContents.executeJavaScript(
+          "document.querySelector('.app').classList.contains('sidebar-collapsed')",
+        ),
+        true,
+      );
+      await win.webContents.executeJavaScript(
+        "document.querySelector('.sidebar-toggle').click()",
+      );
+      await wait(100);
       fs.writeFileSync(
         path.resolve("tests/dashboard-smoke.png"),
         (await win.webContents.capturePage()).toPNG(),
@@ -156,6 +185,8 @@ app.once("browser-window-created", (_, win) => {
         "Cartão de ponto",
         "Relatórios",
         "Banco de horas",
+        "Afastamentos e abonos",
+        "Motivos de ajuste",
         "Usuários",
         "Configurações",
         "Backup",
@@ -178,15 +209,87 @@ app.once("browser-window-created", (_, win) => {
         );
         await wait(300);
       };
+      for (const [page, action] of [
+        ["Funcionários", "Novo funcionário"],
+        ["Jornadas e escalas", "Novo vínculo"],
+        ["Usuários", "Novo usuário"],
+        ["Configurações", "Editar empresa"],
+        ["Configurações", "Adicionar feriado"],
+        ["Configurações", "Adicionar equipamento"],
+      ]) {
+        await click("nav button", page);
+        await click("main button", action);
+        assert.equal(
+          await win.webContents.executeJavaScript(
+            "!!document.querySelector('main .registration-form') && !document.querySelector('.overlay')",
+          ),
+          true,
+          action,
+        );
+        if (page === "Funcionários") {
+          fs.writeFileSync(
+            path.resolve("tests/funcionario-inline-smoke.png"),
+            (await win.webContents.capturePage()).toPNG(),
+          );
+        }
+        await click(".registration-form button", "Cancelar");
+        assert.equal(
+          await win.webContents.executeJavaScript(
+            "!!document.querySelector('.registration-form')",
+          ),
+          false,
+        );
+      }
+      await click("nav button", "Configurações");
+      await click("main button", "Adicionar equipamento");
+      await win.webContents.executeJavaScript(`
+        document.querySelector('.registration-form input[name="code"]').value = 'INLINE-TEST';
+        document.querySelector('.registration-form input[name="name"]').value = 'Equipamento teste integrado';
+        document.querySelector('.registration-form').requestSubmit();
+      `);
+      await wait(600);
+      assert.equal(
+        await win.webContents.executeJavaScript(
+          "!!document.querySelector('.registration-form')",
+        ),
+        false,
+      );
+      assert.ok(
+        (
+          await win.webContents.executeJavaScript("document.body.innerText")
+        ).includes("Equipamento teste integrado"),
+      );
+      assert.equal(
+        await win.webContents.executeJavaScript(
+          "document.querySelector('.save-notification[role=status] span').textContent",
+        ),
+        "Alterações salvas com sucesso.",
+      );
+      await win.webContents.executeJavaScript(
+        "document.querySelector('.save-notification button').click()",
+      );
+      await wait(100);
+      assert.equal(
+        await win.webContents.executeJavaScript(
+          "!!document.querySelector('.save-notification')",
+        ),
+        false,
+      );
       await click("nav button", "Jornadas e escalas");
       await click("button", "Nova jornada");
+      assert.equal(
+        await win.webContents.executeJavaScript(
+          "!!document.querySelector('main .schedule-editor') && !document.querySelector('.overlay')",
+        ),
+        true,
+      );
       assert.ok(
         (
           await win.webContents.executeJavaScript("document.body.innerText")
         ).includes("44:00"),
       );
       fs.writeFileSync(
-        path.resolve("tests/jornada-rhid-smoke.png"),
+        path.resolve("tests/jornada-semanal-smoke.png"),
         (await win.webContents.capturePage()).toPNG(),
       );
       await click(".schedule-footer button", "Cancelar");
@@ -197,6 +300,125 @@ app.once("browser-window-created", (_, win) => {
         ).includes("Salvar nova versão"),
       );
       await click(".schedule-footer button", "Cancelar");
+      await click("button", "Nova jornada");
+      await win.webContents.executeJavaScript(`
+        const repetition = document.querySelector('select[aria-label="Repetição"]');
+        repetition.value = 'Cíclica';
+        repetition.dispatchEvent(new Event('change', { bubbles: true }));
+      `);
+      await wait(200);
+      assert.equal(
+        await win.webContents.executeJavaScript(
+          "document.querySelectorAll('.schedule-sheet tbody tr').length",
+        ),
+        2,
+      );
+      await win.webContents.executeJavaScript(`
+        const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        const name = document.querySelector('.schedule-meta input');
+        setValue.call(name, 'Vigilantes cíclica teste');
+        name.dispatchEvent(new Event('input', {bubbles: true}));
+        const start = document.querySelector('.cycle-settings input[type=date]');
+        setValue.call(start, '2026-10-01');
+        start.dispatchEvent(new Event('input', {bubbles: true}));
+      `);
+      await wait(200);
+      fs.writeFileSync(
+        path.resolve("tests/ciclo-smoke.png"),
+        (await win.webContents.capturePage()).toPNG(),
+      );
+      await win.webContents.executeJavaScript(
+        "document.querySelector('.schedule-editor').requestSubmit()",
+      );
+      await wait(600);
+      const cyclicSchedule = (await invoke("state")).data.schedules.find(
+        (s) => s.name === "Vigilantes cíclica teste",
+      );
+      assert.equal(cyclicSchedule.kind, "Cíclica");
+      assert.equal(cyclicSchedule.cycle.length, 2);
+      await click("button", "Novo vínculo");
+      await win.webContents.executeJavaScript(`
+        const select = document.querySelector('.registration-form select[name=scheduleId]');
+        select.value = ${JSON.stringify(cyclicSchedule.id)};
+        select.dispatchEvent(new Event('change', {bubbles: true}));
+      `);
+      await wait(200);
+      assert.equal(
+        await win.webContents.executeJavaScript(
+          "document.querySelector('.registration-form input[name=cycleStart]').value",
+        ),
+        "2026-10-01",
+      );
+      await win.webContents.executeJavaScript(`
+        document.querySelector('.registration-form select[name=employeeId]').value = ${JSON.stringify(employee)};
+        document.querySelector('.registration-form input[name=effective]').value = '2027-01-01';
+        document.querySelector('.registration-form input[name=cycleStart]').value = '2027-01-02';
+        document.querySelector('.registration-form').requestSubmit();
+      `);
+      await wait(600);
+      assert.ok(
+        (await invoke("state")).data.assignments.some(
+          (a) =>
+            a.scheduleId === cyclicSchedule.id && a.cycleStart === "2027-01-02",
+        ),
+      );
+      await click("nav button", "Motivos de ajuste");
+      await click("button", "Novo motivo");
+      await win.webContents.executeJavaScript(`
+        document.querySelector('.registration-form input[name=name]').value = 'Reunião escolar teste';
+        document.querySelector('.registration-form input[name=code]').value = 'ESC';
+        document.querySelector('.registration-form select[name=mode]').value = 'hours';
+        document.querySelector('.registration-form').requestSubmit();
+      `);
+      await wait(600);
+      const schoolReason = (await invoke("state")).data.reasons.find(
+        (r) => r.code === "ESC",
+      );
+      assert.ok(schoolReason);
+      await click("nav button", "Afastamentos e abonos");
+      await click("button", "Novo lançamento");
+      await win.webContents.executeJavaScript(`
+        const reasonSelect = document.querySelector('.registration-form select[name=reasonId]');
+        reasonSelect.value = ${JSON.stringify(schoolReason.id)};
+        reasonSelect.dispatchEvent(new Event('change', {bubbles:true}));
+      `);
+      await wait(200);
+      await win.webContents.executeJavaScript(`
+        document.querySelector('.registration-form select[name=employeeId]').value = ${JSON.stringify(employee)};
+        document.querySelector('.registration-form input[name=from]').value = '2026-10-02';
+        document.querySelector('.registration-form textarea[name=notes]').value = 'Reunião na escola do filho: quatro horas';
+      `);
+      fs.writeFileSync(
+        path.resolve("tests/justificativa-smoke.png"),
+        (await win.webContents.capturePage()).toPNG(),
+      );
+      await win.webContents.executeJavaScript(
+        "document.querySelector('.registration-form').requestSubmit()",
+      );
+      await wait(600);
+      const justified = await invoke("report", {
+        employeeId: employee,
+        from: "2026-10-02",
+        to: "2026-10-02",
+      });
+      assert.equal(justified.data.rows[0].abono, 240);
+      assert.equal(justified.data.rows[0].worked, 0);
+      await click("button", "Cancelar lançamento");
+      await win.webContents.executeJavaScript(`
+        document.querySelector('.registration-form textarea[name=reason]').value='Cancelamento de teste';
+        document.querySelector('.registration-form').requestSubmit();
+      `);
+      await wait(600);
+      assert.equal(
+        (
+          await invoke("report", {
+            employeeId: employee,
+            from: "2026-10-02",
+            to: "2026-10-02",
+          })
+        ).data.rows[0].abono,
+        0,
+      );
       await click("nav button", "Apuração de ponto");
       await click("button", "Apurar período");
       assert.ok(
@@ -205,7 +427,7 @@ app.once("browser-window-created", (_, win) => {
         ),
       );
       fs.writeFileSync(
-        path.resolve("tests/apuracao-rhid-smoke.png"),
+        path.resolve("tests/apuracao-grade-smoke.png"),
         (await win.webContents.capturePage()).toPNG(),
       );
       await click("button", "Visualizar / imprimir");
@@ -221,7 +443,7 @@ app.once("browser-window-created", (_, win) => {
       assert.ok(previewText.includes("Jornada contratual"));
       assert.ok(previewText.includes("Horas normais"));
       fs.writeFileSync(
-        path.resolve("tests/viewer-rhid-smoke.png"),
+        path.resolve("tests/viewer-cartao-smoke.png"),
         (await win.webContents.capturePage()).toPNG(),
       );
       await click(".viewer-toolbar button", "Fechar");
@@ -263,7 +485,7 @@ app.once("browser-window-created", (_, win) => {
       assert.equal(printCalls, 2);
       await click(".viewer-toolbar button", "Fechar");
       console.log(
-        "SMOKE OK: Electron, SQLite, 12 telas, jornada semanal 44h, apuração automática, viewer e PDF A4.",
+        "SMOKE OK: Electron, SQLite, 14 telas, jornadas semanal e cíclica, justificativas, abono e cancelamento, apuração, viewer e PDF A4.",
       );
       app.exit(0);
     } catch (e) {

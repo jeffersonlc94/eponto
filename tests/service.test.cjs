@@ -809,3 +809,278 @@ test("termos exigem aceite explícito, guardam versão e integridade por conta e
   assert.equal((await raw("terms")).consent.fullName, data.fullName);
   await call("login", { name: "admin", password: "test-123456789" });
 });
+test("cadastros auxiliares, foto e desligamento do funcionário", async () => {
+  await call("login", { name: "admin", password: "test-123456789" });
+  const department = await call("save", {
+    type: "department",
+    data: { name: "Logística teste" },
+  });
+  await assert.rejects(
+    call("save", { type: "department", data: { name: " logística TESTE " } }),
+    /Já existe/,
+  );
+  await call("save", { type: "sector", data: { name: "Expedição teste" } });
+  await call("save", { type: "jobTitle", data: { name: "Conferente teste" } });
+  const unused = await call("save", {
+    type: "jobTitle",
+    data: { name: "Temporário teste" },
+  });
+  const photo =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jD1sAAAAASUVORK5CYII=";
+  await assert.rejects(
+    call("save", {
+      type: "employee",
+      data: { name: "Foto inválida", clockId: "99120", photo: "javascript:x" },
+    }),
+    /foto/,
+  );
+  const id = await call("save", {
+    type: "employee",
+    data: {
+      name: "Pessoa cadastro teste",
+      clockId: "99121",
+      department: "Logística teste",
+      sector: "Expedição teste",
+      job: "Conferente teste",
+      admission: "2026-01-05",
+      photo,
+      active: true,
+    },
+  });
+  const find = async () =>
+    (await call("state")).employees.find((e) => e.id === id);
+  const employee = await find();
+  assert.equal(employee.photo, photo);
+  assert.equal(employee.sector, "Expedição teste");
+  await assert.rejects(
+    call("save", {
+      type: "employee",
+      data: { ...employee, termination: "2026-03-10" },
+    }),
+    /motivo do desligamento/,
+  );
+  await assert.rejects(
+    call("save", {
+      type: "employee",
+      data: {
+        ...employee,
+        termination: "2025-12-31",
+        terminationReason: "Pedido de demissão",
+      },
+    }),
+    /anterior à admissão/,
+  );
+  await call("save", {
+    type: "employee",
+    data: {
+      ...employee,
+      termination: "2026-03-10",
+      terminationReason: "Pedido de demissão",
+      terminationNotes: "Aviso cumprido",
+      active: true,
+    },
+  });
+  const dismissed = await find();
+  assert.equal(dismissed.active, false);
+  assert.equal(dismissed.terminationReason, "Pedido de demissão");
+  await call("save", {
+    type: "department",
+    data: { id: department, name: "Logística renomeada" },
+  });
+  assert.equal((await find()).department, "Logística renomeada");
+  await assert.rejects(
+    call("remove", { type: "department", id: department }),
+    /em uso/,
+  );
+  assert.equal(await call("remove", { type: "jobTitle", id: unused }), true);
+  assert.ok(
+    !(await call("state")).jobTitles.some((j) => j.id === unused),
+  );
+  const holiday = await call("save", {
+    type: "holiday",
+    data: { date: "2026-12-25", name: "Natal teste" },
+  });
+  await assert.rejects(
+    call("save", {
+      type: "holiday",
+      data: { date: "2026-12-25", name: "Duplicado" },
+    }),
+    /Já existe um feriado/,
+  );
+  assert.equal(await call("remove", { type: "holiday", id: holiday }), true);
+});
+test("feriado que repete todo ano vale a partir do ano cadastrado", async () => {
+  await call("login", { name: "admin", password: "test-123456789" });
+  const employee = (await call("state")).employees.find(
+    (e) => !e.termination && !e.admission,
+  );
+  const id = await call("save", {
+    type: "holiday",
+    data: { date: "2026-08-15", name: "Padroeira teste", recurring: true },
+  });
+  const day = async (date) =>
+    (await call("report", { employeeId: employee.id, from: date, to: date }))
+      .rows[0];
+  const next = await day("2028-08-15");
+  assert.equal(next.holiday, true);
+  assert.equal(next.holidayName, "Padroeira teste");
+  assert.equal((await day("2025-08-15")).holiday, false);
+  await assert.rejects(
+    call("save", {
+      type: "holiday",
+      data: { date: "2029-08-15", name: "Duplicado" },
+    }),
+    /Já existe um feriado/,
+  );
+  await assert.rejects(
+    call("save", {
+      type: "holiday",
+      data: { date: "2024-08-15", name: "Outro recorrente", recurring: true },
+    }),
+    /Já existe um feriado/,
+  );
+  await call("save", {
+    type: "holiday",
+    data: { id, date: "2026-08-15", name: "Padroeira teste", recurring: false },
+  });
+  assert.equal((await day("2028-08-15")).holiday, false);
+  assert.equal(await call("remove", { type: "holiday", id }), true);
+});
+test("virada noturna, DSR e feriado por departamento", async () => {
+  await call("login", { name: "admin", password: "test-123456789" });
+  const night = (day) => ({
+    day,
+    times: ["18:00", "07:00"],
+    compensated: true,
+    overnight: true,
+    turnEnd: "12:00",
+  });
+  const week = [
+    { day: 0, times: [], dsr: true },
+    night(1),
+    night(2),
+    night(3),
+    night(4),
+    night(5),
+    { day: 6, times: [] },
+  ];
+  await assert.rejects(
+    call("save", {
+      type: "schedule",
+      data: {
+        name: "Noturno sem virada",
+        kind: "Semanal",
+        week: week.map((r) => ({ ...r, turnEnd: "" })),
+      },
+    }),
+    /virada noturna/,
+  );
+  await assert.rejects(
+    call("save", {
+      type: "schedule",
+      data: {
+        name: "DSR com horário",
+        kind: "Semanal",
+        week: week.map((r) => (r.day === 1 ? { ...r, dsr: true } : r)),
+      },
+    }),
+    /DSR/,
+  );
+  const scheduleId = await call("save", {
+    type: "schedule",
+    data: { name: "Noturno 18h às 7h", kind: "Semanal", week },
+  });
+  const employeeId = await call("save", {
+    type: "employee",
+    data: {
+      name: "Noturno teste",
+      clockId: "9301",
+      department: "Produção noturna",
+      admission: "2026-09-01",
+      scheduleId,
+      active: true,
+    },
+  });
+  selected = path.join(dir, "noturno.txt");
+  fs.writeFileSync(
+    selected,
+    "No\tTMNo\tEnNo\tName\tGMNo\tMode\tDateTime\n" +
+      [
+        "2026/09/01 18:00:00",
+        "2026/09/02 07:00:00",
+        "2026/09/02 18:01:00",
+        "2026/09/03 07:02:00",
+        "2026/09/03 17:58:00",
+        "2026/09/04 06:55:00",
+      ]
+        .map((t, i) => `${i + 1}\t1\t9301\t\t0\t1\t${t}`)
+        .join("\n") +
+      "\n",
+  );
+  await call("preview");
+  await call("import");
+  const holiday = await call("save", {
+    type: "holiday",
+    data: {
+      date: "2026-09-03",
+      name: "Feriado da produção",
+      departments: ["Produção noturna"],
+    },
+  });
+  const report = await call("report", {
+    employeeId,
+    from: "2026-09-01",
+    to: "2026-09-06",
+  });
+  const row = (date) => report.rows.find((r) => r.date === date);
+  assert.deepEqual(row("2026-09-01").times, ["18:00", "07:00"]);
+  assert.equal(row("2026-09-01").worked, 780);
+  assert.equal(row("2026-09-01").pending, false);
+  assert.deepEqual(row("2026-09-02").times, ["18:01", "07:02"]);
+  assert.equal(row("2026-09-03").holiday, true);
+  assert.equal(row("2026-09-03").holidayName, "Feriado da produção");
+  assert.equal(row("2026-09-04").absence, true);
+  assert.equal(row("2026-09-06").dsr, true);
+  assert.equal(row("2026-09-06").dsrLost, true);
+  const other = (await call("state")).employees.find(
+    (e) => !e.termination && !e.admission && e.department !== "Produção noturna",
+  );
+  const otherRow = (
+    await call("report", {
+      employeeId: other.id,
+      from: "2026-09-03",
+      to: "2026-09-03",
+    })
+  ).rows[0];
+  assert.equal(otherRow.holiday, false);
+  assert.equal(await call("remove", { type: "holiday", id: holiday }), true);
+});
+test("DSR sem desconto por falta quando a regra está desligada", async () => {
+  await call("login", { name: "admin", password: "test-123456789" });
+  const week = [0, 1, 2, 3, 4, 5, 6].map((day) =>
+    day === 0
+      ? { day, times: [], dsr: true }
+      : { day, times: day === 6 ? [] : ["08:00", "12:00"] },
+  );
+  const scheduleId = await call("save", {
+    type: "schedule",
+    data: { name: "Sem desconto DSR", kind: "Semanal", week, dsrLoss: false },
+  });
+  const employeeId = await call("save", {
+    type: "employee",
+    data: {
+      name: "DSR sem desconto",
+      clockId: "9401",
+      admission: "2026-09-01",
+      scheduleId,
+      active: true,
+    },
+  });
+  const rows = (
+    await call("report", { employeeId, from: "2026-09-01", to: "2026-09-06" })
+  ).rows;
+  const sunday = rows.find((r) => r.date === "2026-09-06");
+  assert.ok(rows.some((r) => r.absence));
+  assert.equal(sunday.dsr, true);
+  assert.ok(!sunday.dsrLost);
+});

@@ -1,4 +1,160 @@
 /* Identidade visual do ePonto. Preserva os estilos de impressão dos relatórios. */
+.apuration-filter {
+  max-width: 1000px;
+  margin: 0 auto;
+}
+.apuration-filter-heading {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 22px;
+  color: var(--primary);
+}
+.apuration-filter-heading h2 {
+  margin: 0 0 6px;
+  color: var(--heading);
+}
+.apuration-filter-heading p {
+  margin: 0;
+  color: var(--muted);
+}
+.apuration-company {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 12px;
+  padding: 12px 16px;
+  background: var(--soft);
+  border-radius: 8px;
+  margin-bottom: 24px;
+}
+.apuration-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+.apuration-wide {
+  grid-column: 1 / -1;
+}
+.employee-picker {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 18px;
+  margin: 24px 0;
+}
+.employee-picker-heading,
+.employee-picker-heading > div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.employee-picker-heading {
+  justify-content: space-between;
+  margin-bottom: 15px;
+}
+.employee-picker-heading span {
+  font-size: 12px;
+  color: var(--muted);
+}
+.employee-picker .search {
+  margin: 0 0 12px;
+}
+.employee-picker-list {
+  max-height: 275px;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.employee-choice {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  margin: 0;
+  cursor: pointer;
+}
+.employee-choice:has(input:checked) {
+  background: var(--soft);
+  border-color: var(--primary);
+}
+.employee-choice input,
+.apuration-only-issues input {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+}
+.employee-choice strong {
+  font-size: 12px;
+}
+.employee-choice small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+  margin-top: 5px;
+}
+.apuration-only-issues {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px;
+}
+.apuration-only-issues span {
+  font-weight: 400;
+  color: var(--muted);
+  font-size: 12px;
+}
+.apuration-filter-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+  border-top: 1px solid var(--border);
+  margin-top: 24px;
+  padding-top: 20px;
+}
+.apuration-filter-footer p {
+  color: var(--muted);
+  font-size: 12px;
+}
+.apuration-result-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 18px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 20px;
+  margin-bottom: 24px;
+}
+.apuration-result-toolbar label {
+  margin: 0;
+  min-width: 220px;
+}
+.apuration-result-toolbar > span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.apuration-issue-tag {
+  background: var(--soft);
+  padding: 8px 12px;
+  border-radius: 20px;
+}
+@media (max-width: 680px) {
+  .apuration-filter-grid,
+  .employee-picker-list {
+    grid-template-columns: 1fr;
+  }
+  .employee-picker {
+    padding: 12px;
+  }
+}
 .avatar {
   overflow: hidden;
   flex-shrink: 0;
@@ -1403,4 +1559,38 @@ td {
   .form-grid {
     grid-template-columns: 1fr;
   }
+}
+/* Rolagem sem barra visível na página e no menu lateral. */
+html,
+.app-sidebar nav {
+  scrollbar-width: none;
+}
+html::-webkit-scrollbar,
+body::-webkit-scrollbar,
+.app-sidebar nav::-webkit-scrollbar {
+  display: none;
+}
+.report-intro {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: var(--soft);
+}
+.report-intro > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--primary);
+}
+.report-intro h3 {
+  margin: 0 0 4px;
+  font-size: 15px;
+  color: var(--heading);
+}
+.report-intro p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
 }

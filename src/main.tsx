@@ -33,6 +33,7 @@ import {
   ClipboardList,
   Info,
   Pencil,
+  Library,
 } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -46,12 +47,18 @@ import {
 import "./style.css";
 import "./theme.css";
 import { ScheduleEditor } from "./ScheduleEditor";
+import { SchedulesPage } from "./Schedules";
+import { EmployeeForm } from "./EmployeeForm";
+import { CatalogsPage } from "./Catalogs";
+import { PunchesPage } from "./Punches";
 import { ApuracaoTable } from "./ApuracaoTable";
 import { ReportViewer } from "./ReportViewer";
 import { Justifications } from "./Justifications";
 import { DayAdjustment } from "./DayAdjustment";
 import { TermsGate, About } from "./Terms";
 import { UserPhoto } from "./UserPhoto";
+import { ApuracaoFilters } from "./ApuracaoFilters";
+import { ApuracaoWorkspace } from "./ApuracaoWorkspace";
 import "./web-api";
 declare global {
   interface Window {
@@ -67,10 +74,10 @@ const menu = [
   ["Dashboard", LayoutDashboard],
   ["Funcionários", Users],
   ["Jornadas e escalas", Clock3],
+  ["Cadastros gerais", Library],
   ["Importar marcações", Upload],
   ["Marcações", Fingerprint],
   ["Apuração de ponto", CalendarDays],
-  ["Cartão de ponto", FileText],
   ["Relatórios", BarChart3],
   ["Banco de horas", Wallet],
   ["Afastamentos e abonos", CalendarCheck2],
@@ -106,12 +113,11 @@ function App() {
     [from, setFrom] = useState(today.slice(0, 7) + "-01"),
     [to, setTo] = useState(today),
     [report, setReport] = useState<any>(null),
-    [pagination, setPagination] = useState(0),
     [department, setDepartment] = useState(""),
-    [situation, setSituation] = useState(""),
-    [device, setDevice] = useState(""),
     [viewer, setViewer] = useState<any>(null);
   const [leaveInitial, setLeaveInitial] = useState<any>(null);
+  const [apurationSelection, setApurationSelection] = useState<any>(null);
+  const [apurationFiltering, setApurationFiltering] = useState(true);
   async function call(a: string, d?: any) {
     const r = await window.api.call(a, d);
     if (!r.ok) throw Error(r.error);
@@ -166,9 +172,13 @@ function App() {
   }, [auth]);
   useEffect(() => {
     setQuery("");
-    setPagination(0);
-    setReport(null);
+    if (page !== "Apuração de ponto") setReport(null);
   }, [page, employeeId, from, to]);
+  useEffect(() => {
+    setApurationFiltering(true);
+    setApurationSelection(null);
+    setReport(null);
+  }, [page]);
   const field = (
     label: string,
     name: string,
@@ -233,7 +243,6 @@ function App() {
       data.extraPercent = Number(data.extraPercent || 50);
       data.logo = modal.data?.logo;
     }
-    if (modal.type === "employee") data.active = data.active !== "false";
     if (modal.type === "schedule") {
       data.days = data.days.split(",").map(Number);
       data.tolerance = +data.tolerance;
@@ -514,20 +523,6 @@ function App() {
     admin = auth.role === "Administrador";
   const employees = state.employees;
   const employee = employees.find((e: any) => e.id === employeeId);
-  const filteredRecords = state.records.filter(
-    (r: any) =>
-      (!employeeId || r.EnNo === employee?.clockId) &&
-      r.date >= from &&
-      r.date <= to &&
-      (!device || r.TMNo === device) &&
-      (!situation ||
-        (situation === "issues" ? r.flags.length > 0 : r.flags.length === 0)) &&
-      (!department ||
-        employees.some(
-          (e: any) => e.clockId === r.EnNo && e.department === department,
-        )) &&
-      JSON.stringify(r).toLowerCase().includes(query.toLowerCase()),
-  );
   const pending = state.records.filter((r: any) => r.flags.length);
   const unknown = [...new Set(state.records.map((r: any) => r.EnNo))].filter(
     (id) => !employees.some((e: any) => e.clockId === id),
@@ -540,13 +535,14 @@ function App() {
           "Backup",
           "Importar marcações",
           "Jornadas e escalas",
+          "Cadastros gerais",
           "Motivos de ajuste",
         ].includes(n) || admin
       : [
           "Dashboard",
           "Marcações",
           "Apuração de ponto",
-          "Cartão de ponto",
+          "Relatórios",
           "Banco de horas",
           "Afastamentos e abonos",
           "Sobre",
@@ -619,6 +615,9 @@ function App() {
   const reportTable = report && (
     <ApuracaoTable
       report={report}
+      onlyIssues={
+        page === "Apuração de ponto" && apurationSelection?.onlyIssues
+      }
       canManage={canManage}
       onReview={review}
       onJustify={(row: any) => {
@@ -640,12 +639,39 @@ function App() {
       linked={state.assignments.some(
         (a: any) => a.scheduleId === modal.data?.id,
       )}
+      employees={state.employees}
+      assignments={state.assignments}
       onClose={() => setModal(null)}
       onSave={(data: any) =>
         act(async () => {
           await call("save", { type: "schedule", data });
           setModal(null);
         }, "Horário salvo.")
+      }
+    />
+  );
+  const employeeForm = modal?.type === "employee" && (
+    <EmployeeForm
+      key={modal.data?.id || "new"}
+      initial={modal.data}
+      state={state}
+      busy={busy || photoBusy}
+      error={error}
+      onPhotoBusy={setPhotoBusy}
+      onClose={() => {
+        setError("");
+        setModal(null);
+      }}
+      onSave={(data: any, link: any) =>
+        act(async () => {
+          const id = await call("save", { type: "employee", data });
+          if (link)
+            await call("save", {
+              type: "assignment",
+              data: { ...link, employeeId: data.id || id },
+            });
+          setModal(null);
+        }, "Funcionário salvo.")
       }
     />
   );
@@ -680,54 +706,6 @@ function App() {
           </div>
         )}
         <div className="form-grid">
-          {modal.type === "employee" && (
-            <>
-              <fieldset className="registration-section">
-                <legend>Identificação</legend>
-                {field("Nome completo", "name", "text", true)}
-                {field("ID do relógio (EnNo)", "clockId", "text", true)}
-                {field("Matrícula", "registration")}
-                {field("CPF", "cpf")}
-                {field("PIS", "pis")}
-                {field("CTPS", "ctps")}
-              </fieldset>
-              <fieldset className="registration-section">
-                <legend>Dados profissionais</legend>
-                {field("Departamento", "department")}
-                {field("Cargo", "job")}
-                {field("Admissão", "admission", "date")}
-                {field("Desligamento", "termination", "date")}
-              </fieldset>
-              <fieldset className="registration-section">
-                <legend>Contato e jornada</legend>
-                {field("E-mail", "email", "email")}
-                {field("Telefone", "phone")}
-                {!modal.data?.id &&
-                  field(
-                    "Jornada inicial",
-                    "scheduleId",
-                    "text",
-                    false,
-                    state.schedules.map((s: any) => ({
-                      value: s.id,
-                      label: s.name,
-                    })),
-                  )}
-                {!modal.data?.id &&
-                  bindingIsCyclic &&
-                  field(
-                    "Início do ciclo deste funcionário (Dia 1)",
-                    "cycleStart",
-                    "date",
-                    true,
-                  )}
-                {field("Status", "active", "text", true, [
-                  { value: "true", label: "Ativo" },
-                  { value: "false", label: "Inativo" },
-                ])}
-              </fieldset>
-            </>
-          )}
           {modal.type === "schedule" && (
             <>
               {field("Nome da jornada", "name", "text", true)}
@@ -1099,7 +1077,9 @@ function App() {
               <p className="muted">
                 {page === "Dashboard"
                   ? "Acompanhe sua equipe e mantenha cada marcação sob controle."
-                  : "Organize, confira e acompanhe os registros da sua empresa."}
+                  : page === "Apuração de ponto"
+                    ? "Confira os dias, resolva pendências e acompanhe sua equipe no mesmo lugar."
+                    : "Organize, confira e acompanhe os registros da sua empresa."}
               </p>
             </div>
             {admin && page === "Dashboard" && (
@@ -1111,6 +1091,8 @@ function App() {
           {registrationOpen ? (
             modal.type === "schedule" ? (
               scheduleForm
+            ) : modal.type === "employee" ? (
+              employeeForm
             ) : (
               registrationForm
             )
@@ -1373,9 +1355,9 @@ function App() {
                       "Funcionário",
                       "Matrícula",
                       "ID do relógio",
-                      "Departamento",
-                      "CPF",
-                      "Status",
+                      "Departamento / setor",
+                      "Jornada atual",
+                      "Situação",
                       "",
                     ]}
                     rows={employees
@@ -1385,16 +1367,57 @@ function App() {
                           .includes(query.toLowerCase()),
                       )
                       .map((e: any) => [
-                        <strong>{e.name}</strong>,
+                        <span className="emp-person">
+                          <span className="emp-avatar">
+                            {e.photo ? (
+                              <img src={e.photo} alt="" />
+                            ) : (
+                              e.name
+                                .split(" ")
+                                .slice(0, 2)
+                                .map((n: string) => n[0])
+                                .join("")
+                            )}
+                          </span>
+                          <span>
+                            <strong>{e.name}</strong>
+                            <small>{e.job || "Cargo não informado"}</small>
+                          </span>
+                        </span>,
                         e.registration || "—",
                         e.clockId,
-                        e.department || "—",
-                        e.cpf
-                          ? "***.***.***-" + e.cpf.replace(/\D/g, "").slice(-2)
-                          : "—",
-                        <Badge warn={e.active === false}>
-                          {e.active === false ? "Inativo" : "Ativo"}
-                        </Badge>,
+                        [e.department, e.sector].filter(Boolean).join(" · ") ||
+                          "—",
+                        (() => {
+                          const link = state.assignments
+                            .filter(
+                              (a: any) =>
+                                a.employeeId === e.id && a.effective <= today,
+                            )
+                            .sort((a: any, b: any) =>
+                              b.effective.localeCompare(a.effective),
+                            )[0];
+                          return (
+                            state.schedules.find(
+                              (s: any) =>
+                                s.id === (link?.scheduleId || e.scheduleId),
+                            )?.name || "—"
+                          );
+                        })(),
+                        <>
+                          <Badge warn={e.active === false}>
+                            {e.termination
+                              ? "Desligado"
+                              : e.active === false
+                                ? "Inativo"
+                                : "Ativo"}
+                          </Badge>
+                          {e.termination && (
+                            <small className="emp-off-note">
+                              em {e.termination.split("-").reverse().join("/")}
+                            </small>
+                          )}
+                        </>,
                         canManage ? (
                           <button
                             className="link"
@@ -1419,95 +1442,49 @@ function App() {
                   )}
                 </section>
               )}
+              {page === "Cadastros gerais" && (
+                <CatalogsPage
+                  state={state}
+                  busy={busy}
+                  error={error}
+                  onSave={(type: string, data: any, done?: () => void) =>
+                    act(async () => {
+                      await call("save", { type, data });
+                      done?.();
+                    }, "Cadastro salvo.")
+                  }
+                  onRemove={(type: string, id: string) =>
+                    act(() => call("remove", { type, id }), "Cadastro excluído.")
+                  }
+                  onMany={(items: any[]) =>
+                    act(async () => {
+                      for (const item of items) await call("save", item);
+                    }, `${items.length} cadastro(s) adicionado(s).`)
+                  }
+                />
+              )}
               {page === "Jornadas e escalas" && (
-                <>
-                  <section className="panel">
-                    <div className="panel-title">
-                      <h3>Jornadas cadastradas</h3>
-                      <button
-                        onClick={() =>
-                          setModal({
-                            type: "schedule",
-                            title: "Nova versão de jornada",
-                            data: {
-                              start: "08:00",
-                              breakStart: "12:00",
-                              breakEnd: "14:00",
-                              end: "18:00",
-                              days: "1,2,3,4,5",
-                              tolerance: 0,
-                            },
-                          })
-                        }
-                      >
-                        <Plus size={17} /> Nova jornada
-                      </button>
-                    </div>
-                    <Table
-                      headers={["Nome", "Tipo", "Carga semanal", "Status", ""]}
-                      rows={state.schedules.map((s: any) => [
-                        s.name,
-                        s.kind || "Semanal",
-                        s.kind === "Cíclica"
-                          ? `${weeklyHours(s.cycle)} / ${s.cycle.length} dias`
-                          : s.week
-                            ? weeklyHours(s.week)
-                            : (s.days || []).length + " dias / semana",
-                        s.active === false ? "Inativo" : "Ativo",
-                        <button
-                          className="link"
-                          onClick={() => {
-                            setError("");
-                            setModal({
-                              type: "schedule",
-                              title: "Editar horário",
-                              data: s,
-                            });
-                          }}
-                        >
-                          Editar horário
-                        </button>,
-                      ])}
-                    />
-                  </section>
-                  <section className="panel">
-                    <div className="panel-title">
-                      <div>
-                        <h3>Histórico de vínculos</h3>
-                        <p>
-                          Uma nova vigência preserva os períodos anteriores.
-                        </p>
-                      </div>
-                      <button
-                        className="secondary"
-                        onClick={() =>
-                          setModal({
-                            type: "assignment",
-                            title: "Vincular jornada",
-                            data: {},
-                          })
-                        }
-                      >
-                        Novo vínculo
-                      </button>
-                    </div>
-                    <Table
-                      headers={[
-                        "Funcionário",
-                        "Jornada",
-                        "Vigência",
-                        "Início do ciclo (Dia 1)",
-                      ]}
-                      rows={state.assignments.map((a: any) => [
-                        employees.find((e: any) => e.id === a.employeeId)?.name,
-                        state.schedules.find((s: any) => s.id === a.scheduleId)
-                          ?.name,
-                        a.effective,
-                        a.cycleStart || "—",
-                      ])}
-                    />
-                  </section>
-                </>
+                <SchedulesPage
+                  schedules={state.schedules}
+                  assignments={state.assignments}
+                  employees={employees}
+                  onNew={() => {
+                    setError("");
+                    setModal({ type: "schedule", title: "Nova jornada", data: {} });
+                  }}
+                  onEdit={(s: any) => {
+                    setError("");
+                    setModal({ type: "schedule", title: "Editar horário", data: s });
+                  }}
+                  onDuplicate={(s: any) => {
+                    setError("");
+                    setModal({
+                      type: "schedule",
+                      title: "Nova jornada",
+                      data: { ...s, id: undefined, name: s.name + " (cópia)" },
+                    });
+                  }}
+                />
               )}
               {page === "Importar marcações" && (
                 <>
@@ -1614,137 +1591,116 @@ function App() {
                 </>
               )}
               {page === "Marcações" && (
+                <PunchesPage
+                  state={state}
+                  employees={employees}
+                  canManage={canManage}
+                  onNewEmployee={(clockId: string) => {
+                    setError("");
+                    setPage("Funcionários");
+                    setModal({
+                      type: "employee",
+                      title: "Novo funcionário",
+                      data: { active: true, clockId },
+                    });
+                  }}
+                />
+              )}
+              {page === "Apuração de ponto" && apurationFiltering && (
                 <section className="panel">
-                  {filters}
-                  <div className="filters">
-                    <select
-                      value={department}
-                      onChange={(e) => setDepartment(e.target.value)}
-                    >
-                      <option value="">Todos os departamentos</option>
-                      {[
-                        ...new Set(
-                          employees
-                            .map((e: any) => e.department)
-                            .filter(Boolean),
-                        ),
-                      ].map((d: any) => (
-                        <option key={d}>{d}</option>
-                      ))}
-                    </select>
-                    <select
-                      value={device}
-                      onChange={(e) => setDevice(e.target.value)}
-                    >
-                      <option value="">Todos os equipamentos</option>
-                      {[...new Set(state.records.map((r: any) => r.TMNo))].map(
-                        (d: any) => (
-                          <option key={d}>{d}</option>
-                        ),
-                      )}
-                    </select>
-                    <select
-                      value={situation}
-                      onChange={(e) => setSituation(e.target.value)}
-                    >
-                      <option value="">Todas as situações</option>
-                      <option value="issues">Com inconsistências</option>
-                      <option value="ok">Sem alerta de origem</option>
-                    </select>
-                  </div>
-                  <div className="search">
-                    <Search size={17} />
-                    <input
-                      placeholder="Buscar ID, equipamento ou ocorrência…"
-                      value={query}
-                      onChange={(e) => {
-                        setQuery(e.target.value);
-                        setPagination(0);
-                      }}
-                    />
-                  </div>
-                  <Table
-                    headers={[
-                      "No",
-                      "Funcionário / EnNo",
-                      "Equipamento",
-                      "Data e hora original",
-                      "Mode",
-                      "Ocorrências",
-                      "Registro original",
-                    ]}
-                    rows={filteredRecords
-                      .slice(pagination * 25, (pagination + 1) * 25)
-                      .map((r: any) => [
-                        r.No,
-                        employees.find((e: any) => e.clockId === r.EnNo)
-                          ?.name || `ID ${r.EnNo} • sem cadastro`,
-                        r.TMNo,
-                        r.DateTime,
-                        r.Mode,
-                        <Badge warn={r.flags.length > 0}>
-                          {r.flags.join(", ") || "Original preservado"}
-                        </Badge>,
-                        <details>
-                          <summary>Ver campos</summary>
-                          <p>
-                            Nome: {r.Name || "(vazio)"} • GMNo: {r.GMNo}
-                            <br />
-                            Linha: {r.line}
-                          </p>
-                          <pre>{r.raw}</pre>
-                        </details>,
-                      ])}
-                  />
-                  <div className="pager">
-                    <span>
-                      {filteredRecords.length} registros • página{" "}
-                      {pagination + 1}
-                    </span>
-                    <button
-                      className="secondary"
-                      disabled={!pagination}
-                      onClick={() => setPagination(pagination - 1)}
-                    >
-                      Anterior
-                    </button>
-                    <button
-                      className="secondary"
-                      disabled={(pagination + 1) * 25 >= filteredRecords.length}
-                      onClick={() => setPagination(pagination + 1)}
-                    >
-                      Próxima
-                    </button>
-                  </div>
-                  <h3>Ajustes administrativos</h3>
-                  <Table
-                    headers={[
-                      "Dia",
-                      "Horários revisados",
-                      "Justificativa",
-                      "Responsável",
-                    ]}
-                    rows={state.adjustments
-                      .filter(
-                        (a: any) => !employeeId || a.employeeId === employeeId,
-                      )
-                      .map((a: any) => [
-                        a.date,
-                        <span className="adjusted">{a.times.join(" / ")}</span>,
-                        a.reason,
-                        a.actor,
-                      ])}
+                  <ApuracaoFilters
+                    employees={employees}
+                    schedules={state.schedules}
+                    assignments={state.assignments}
+                    company={state.company}
+                    initial={apurationSelection || { from, to }}
+                    busy={busy}
+                    onSearch={(selection: any) =>
+                      act(async () => {
+                        setFrom(selection.from);
+                        setTo(selection.to);
+                        setEmployeeId(selection.ids[0]);
+                        const result = await call("report", {
+                          employeeId: selection.ids[0],
+                          from: selection.from,
+                          to: selection.to,
+                        });
+                        setApurationSelection(selection);
+                        setReport(result);
+                        setApurationFiltering(false);
+                      }, "")
+                    }
                   />
                 </section>
               )}
-              {[
-                "Apuração de ponto",
-                "Cartão de ponto",
-                "Relatórios",
-                "Banco de horas",
-              ].includes(page) && (
+              {page === "Apuração de ponto" &&
+                !apurationFiltering &&
+                apurationSelection &&
+                report && (
+                  <ApuracaoWorkspace
+                    report={report}
+                    employees={employees}
+                    selection={apurationSelection}
+                    activeId={employeeId}
+                    busy={busy}
+                    canManage={canManage}
+                    onFilters={() => setApurationFiltering(true)}
+                    onSelect={(id: string) =>
+                      act(async () => {
+                        const nextReport = await call("report", {
+                          employeeId: id,
+                          from: apurationSelection.from,
+                          to: apurationSelection.to,
+                        });
+                        setEmployeeId(id);
+                        setReport(nextReport);
+                      }, "")
+                    }
+                    onReview={(row: any, focus?: number) => {
+                      setError("");
+                      setLeaveInitial({ ...row, tab: "review", focus });
+                    }}
+                    onJustify={(row: any) => {
+                      setError("");
+                      setLeaveInitial(row);
+                    }}
+                    onExport={(type: string) =>
+                      type === "preview"
+                        ? openViewer()
+                        : act(
+                            () =>
+                              call(type, {
+                                employeeId: report.employee.id,
+                                from: report.from,
+                                to: report.to,
+                              }),
+                            type === "excel"
+                              ? "Arquivo Excel exportado."
+                              : "PDF exportado.",
+                          )
+                    }
+                  />
+                )}
+              {["Relatórios", "Banco de horas"].includes(
+                page,
+              ) && (
                 <section className="panel">
-                  {filters}
+                  {page === "Relatórios" && (
+                    <div className="report-intro">
+                      <FileText size={20} />
+                      <div>
+                        <h3>Cartão de ponto</h3>
+                        <p>
+                          Escolha o funcionário e o período e clique em Apurar
+                          período para ver, imprimir ou exportar o cartão
+                          {canManage
+                            ? ". Também é possível reunir os cartões de todos em um PDF."
+                            : "."}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                  {filters}{" "}
                   {page === "Relatórios" && canManage && (
                     <div className="toolbar">
                       <p>
@@ -1843,58 +1799,6 @@ function App() {
                     </>
                   ) : (
                     <Empty text="Selecione um funcionário e clique em Apurar período para conferir seu cartão." />
-                  )}
-                  {page === "Apuração de ponto" && admin && (
-                    <div className="closure">
-                      <h3>Fechamento mensal</h3>
-                      <form
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          const p = Object.fromEntries(
-                            new FormData(e.currentTarget),
-                          );
-                          act(
-                            () =>
-                              call("closure", {
-                                ...p,
-                                closed: p.closed === "true",
-                              }),
-                            "Fechamento atualizado.",
-                          );
-                        }}
-                      >
-                        <input
-                          type="month"
-                          name="month"
-                          defaultValue={from.slice(0, 7)}
-                          required
-                        />
-                        <select name="closed">
-                          <option value="true">Fechar competência</option>
-                          <option value="false">Reabrir competência</option>
-                        </select>
-                        <input
-                          name="reason"
-                          placeholder="Justificativa obrigatória"
-                          required
-                        />
-                        <button>Confirmar</button>
-                      </form>
-                      <Table
-                        headers={[
-                          "Competência",
-                          "Situação",
-                          "Responsável",
-                          "Justificativa",
-                        ]}
-                        rows={state.closures.map((c: any) => [
-                          c.month,
-                          c.closed ? "Fechado" : "Aberto",
-                          c.actor,
-                          c.reason,
-                        ])}
-                      />
-                    </div>
                   )}
                 </section>
               )}
@@ -2003,27 +1907,6 @@ function App() {
                   </section>
                   <section className="panel">
                     <div className="panel-title">
-                      <h3>Feriados</h3>
-                      <button
-                        className="secondary"
-                        onClick={() =>
-                          setModal({
-                            type: "holiday",
-                            title: "Cadastrar feriado",
-                            data: {},
-                          })
-                        }
-                      >
-                        Adicionar feriado
-                      </button>
-                    </div>
-                    <Table
-                      headers={["Data", "Descrição"]}
-                      rows={state.holidays.map((h: any) => [h.date, h.name])}
-                    />
-                  </section>
-                  <section className="panel">
-                    <div className="panel-title">
                       <h3>Equipamentos</h3>
                       <button
                         className="secondary"
@@ -2129,6 +2012,9 @@ function App() {
       {modal?.type === "adjust" && registrationForm}
       {leaveInitial && report && (
         <DayAdjustment
+          key={leaveInitial.date + (leaveInitial.tab || "")}
+          initialTab={leaveInitial.tab}
+          focusIndex={leaveInitial.focus}
           row={
             report.rows.find((r: any) => r.date === leaveInitial.date) ||
             leaveInitial
@@ -2140,11 +2026,6 @@ function App() {
           onClose={() => {
             setLeaveInitial(null);
             setError("");
-          }}
-          onReview={() => {
-            const row = leaveInitial;
-            setLeaveInitial(null);
-            review(row);
           }}
           onAction={(action: string, data: any, done: () => void) =>
             act(
@@ -2183,25 +2064,6 @@ function App() {
       )}
     </div>
   );
-}
-function weeklyHours(week: any[]) {
-  let minutes = 0;
-  for (const r of week) {
-    const t = r.times || [];
-    let offset = 0,
-      prev = 0;
-    const m = t.map((v: string) => {
-      let n = Number(v.slice(0, 2)) * 60 + Number(v.slice(3)) + offset;
-      if (n < prev) {
-        offset += 1440;
-        n += 1440;
-      }
-      prev = n;
-      return n;
-    });
-    for (let i = 1; i < m.length; i += 2) minutes += m[i] - m[i - 1];
-  }
-  return fmt(minutes);
 }
 function Badge({ children, warn = false }: any) {
   return (

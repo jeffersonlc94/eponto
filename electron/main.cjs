@@ -81,6 +81,39 @@ function save(type, data) {
   audit("Salvar " + type, { previous: previous?.data, current: data });
   return id;
 }
+const catalogFields = { department: "department", sector: "sector", jobTitle: "job" };
+const photoPattern = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+/** Feriado na data para o departamento, inclusive os que se repetem todo ano a partir do ano cadastrado. */
+function holidayOn(holidays, date, department) {
+  return holidays.find(
+    (h) =>
+      (!h.departments?.length || h.departments.includes(department)) &&
+      (h.date === date ||
+        (h.recurring && h.date.slice(5) === date.slice(5) && date >= h.date)),
+  );
+}
+const shiftDate = (date, days) => {
+  const d = new Date(date + "T12:00:00Z");
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+};
+/** Horário até o qual as batidas do dia seguinte pertencem a um turno noturno. */
+const turnEnd = (schedule) =>
+  schedule?.overnight && /^([01]\d|2[0-3]):[0-5]\d$/.test(schedule.turnEnd || "")
+    ? schedule.turnEnd
+    : "";
+function holidayLocked(h) {
+  return (
+    closed(h.date) ||
+    (!!h.recurring &&
+      entity("closure").some(
+        (c) =>
+          c.closed &&
+          c.month > h.date.slice(0, 7) &&
+          c.month.slice(5) === h.date.slice(5, 7),
+      ))
+  );
+}
 function scoped(employees) {
   return session.role === "Funcionário"
     ? employees.filter((e) => e.id === session.employeeId)
@@ -129,7 +162,10 @@ function dataSnapshot() {
         ? []
         : all("SELECT * FROM imports ORDER BY at DESC"),
     company: entity("company")[0] || {},
-    holidays: entity("holiday"),
+    holidays: entity("holiday").sort((a, b) => a.date.localeCompare(b.date)),
+    departments: entity("department"),
+    sectors: entity("sector"),
+    jobTitles: entity("jobTitle"),
     closures: entity("closure"),
     users:
       session.role === "Administrador"
@@ -159,6 +195,21 @@ function report({ from, to, employeeId }) {
   const state = dataSnapshot(),
     employee = state.employees.find((e) => e.id === employeeId);
   const rows = [];
+  const scheduleOn = (date) => {
+    const assignment = state.assignments
+      .filter((a) => a.employeeId === employee.id && a.effective <= date)
+      .sort((a, b) => b.effective.localeCompare(a.effective))[0];
+    const scheduleVersion = state.schedules.find(
+      (s) => s.id === (assignment?.scheduleId || employee.scheduleId),
+    );
+    return {
+      assignment,
+      scheduleVersion,
+      schedule: daySchedule(scheduleVersion, date, assignment),
+    };
+  };
+  const punchesOn = (date) =>
+    state.records.filter((r) => r.EnNo === employee.clockId && r.date === date);
   for (
     let d = new Date(from + "T12:00:00Z");
     d <= new Date(to + "T12:00:00Z");
@@ -170,16 +221,20 @@ function report({ from, to, employeeId }) {
       (employee.termination && date > employee.termination)
     )
       continue;
-    const assignment = state.assignments
-      .filter((a) => a.employeeId === employee.id && a.effective <= date)
-      .sort((a, b) => b.effective.localeCompare(a.effective))[0];
-    const scheduleVersion = state.schedules.find(
-      (s) => s.id === (assignment?.scheduleId || employee.scheduleId),
-    );
-    const schedule = daySchedule(scheduleVersion, date, assignment);
-    const original = state.records.filter(
-      (r) => r.EnNo === employee.clockId && r.date === date,
-    );
+    const { assignment, scheduleVersion, schedule } = scheduleOn(date);
+    // Turno noturno: batidas da madrugada até a virada pertencem ao dia anterior.
+    const previousEnd = turnEnd(scheduleOn(shiftDate(date, -1)).schedule);
+    const ownEnd = turnEnd(schedule);
+    const original = [
+      ...punchesOn(date).filter(
+        (r) => !previousEnd || r.DateTime.slice(11, 16) >= previousEnd,
+      ),
+      ...(ownEnd
+        ? punchesOn(shiftDate(date, 1)).filter(
+            (r) => r.DateTime.slice(11, 16) < ownEnd,
+          )
+        : []),
+    ];
     const adjustment = state.adjustments
       .filter((a) => a.employeeId === employee.id && a.date === date)
       .at(-1);
@@ -192,7 +247,7 @@ function report({ from, to, employeeId }) {
       schedule.working &&
       (!schedule.neutral || times.length > 0) &&
       (schedule.kind === "Cíclica" ||
-        !state.holidays.some((h) => h.date === date));
+        !holidayOn(state.holidays, date, employee.department));
     const automaticallyComplete =
       !!(scheduleVersion?.week || scheduleVersion?.cycle) &&
       !future &&
@@ -279,7 +334,13 @@ function report({ from, to, employeeId }) {
       freeLunch: !!schedule?.freeLunch,
       compensated: !!schedule?.compensated,
       ...result,
-      holiday: state.holidays.some((h) => h.date === date),
+      holiday: !!holidayOn(state.holidays, date, employee.department),
+      holidayName:
+        holidayOn(state.holidays, date, employee.department)?.name || "",
+      dsr: !!schedule?.dsr,
+      dsrLoss: schedule?.dsrLoss !== false,
+      overnight: !!ownEnd,
+      turnEnd: ownEnd,
       rest: !expected,
       bank:
         !result.pending && state.company.bankEnabled
@@ -302,6 +363,16 @@ function report({ from, to, employeeId }) {
         .join(" / "),
     });
   }
+  for (const row of rows)
+    if (row.dsr && !row.future && row.dsrLoss)
+      row.dsrLost = rows.some(
+        (r) =>
+          r.date < row.date &&
+          r.date >= shiftDate(row.date, -6) &&
+          r.absence &&
+          !r.abono &&
+          !r.future,
+      );
   return {
     employee,
     rows,
@@ -356,6 +427,32 @@ function init() {
           JSON.stringify(reason),
         );
       run("INSERT INTO migrations(version) VALUES(2)");
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+  if (!one("SELECT version FROM migrations WHERE version=3")) {
+    db.exec("BEGIN");
+    try {
+      const employees = entity("employee");
+      for (const [type, field] of [
+        ["department", "department"],
+        ["jobTitle", "job"],
+      ])
+        for (const name of [
+          ...new Set(employees.map((e) => String(e[field] || "").trim())),
+        ].filter(Boolean)) {
+          const id = crypto.randomUUID();
+          run(
+            "INSERT INTO entities(id,type,data) VALUES(?,?,?)",
+            id,
+            type,
+            JSON.stringify({ id, name, active: true }),
+          );
+        }
+      run("INSERT INTO migrations(version) VALUES(3)");
       db.exec("COMMIT");
     } catch (e) {
       db.exec("ROLLBACK");
@@ -519,6 +616,9 @@ async function request(action, p = {}) {
         "holiday",
         "device",
         "reason",
+        "department",
+        "sector",
+        "jobTitle",
       ].includes(type)
     )
       throw Error("Cadastro inválido.");
@@ -548,6 +648,78 @@ async function request(action, p = {}) {
         throw Error("O ID do relógio com marcações deve ser preservado.");
       if (old && old.scheduleId !== data.scheduleId)
         throw Error("Altere a jornada usando o histórico de vínculos.");
+      if (
+        data.photo &&
+        (typeof data.photo !== "string" ||
+          !photoPattern.test(data.photo) ||
+          data.photo.length > 700000)
+      )
+        throw Error("Selecione uma foto PNG, JPEG ou WebP de até 500 KB.");
+      if (data.termination) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(data.termination))
+          throw Error("Data de desligamento inválida.");
+        if (!String(data.terminationReason || "").trim())
+          throw Error("Informe o motivo do desligamento.");
+        if (data.admission && data.termination < data.admission)
+          throw Error("O desligamento não pode ser anterior à admissão.");
+        data.active = false;
+      } else {
+        delete data.terminationReason;
+        delete data.terminationNotes;
+      }
+    }
+    const catalogField = catalogFields[type];
+    let renamedFrom = "";
+    if (catalogField) {
+      data.name = String(data.name || "").trim();
+      if (!data.name || data.name.length > 80)
+        throw Error("Informe um nome de até 80 caracteres.");
+      const key = data.name.toLocaleLowerCase("pt-BR");
+      if (
+        entity(type).some(
+          (c) => c.id !== data.id && c.name.toLocaleLowerCase("pt-BR") === key,
+        )
+      )
+        throw Error("Já existe um cadastro com esse nome.");
+      data.active = data.active !== false;
+      const old = data.id && entity(type).find((c) => c.id === data.id);
+      if (old && old.name !== data.name) renamedFrom = old.name;
+    }
+    if (type === "holiday") {
+      data.name = String(data.name || "").trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(data.date || "") || !data.name)
+        throw Error("Informe a data e a descrição do feriado.");
+      data.recurring = !!data.recurring;
+      data.departments = Array.isArray(data.departments)
+        ? [
+            ...new Set(
+              data.departments
+                .filter((d) => typeof d === "string" && d.trim())
+                .map((d) => d.trim()),
+            ),
+          ]
+        : [];
+      const shared = (list = []) =>
+        !list.length ||
+        !data.departments.length ||
+        list.some((d) => data.departments.includes(d));
+      const others = entity("holiday").filter(
+        (h) => h.id !== data.id && shared(h.departments),
+      );
+      if (
+        others.some(
+          (h) =>
+            h.date === data.date ||
+            (h.date.slice(5) === data.date.slice(5) &&
+              (h.recurring || data.recurring) &&
+              ((h.recurring && data.recurring) ||
+                (h.recurring ? data.date >= h.date : h.date >= data.date))),
+        )
+      )
+        throw Error("Já existe um feriado nessa data.");
+      const old = data.id && entity("holiday").find((h) => h.id === data.id);
+      if ((old && holidayLocked(old)) || holidayLocked(data))
+        throw Error("Competência fechada.");
     }
     if (type === "assignment") {
       if (
@@ -578,7 +750,7 @@ async function request(action, p = {}) {
       throw Error(
         "Crie uma nova versão desta jornada para preservar o histórico.",
       );
-    if (type === "holiday" && closed(data.date))
+    if (type === "holiday" && holidayLocked(data))
       throw Error("Competência fechada.");
     if (
       type === "employee" &&
@@ -606,6 +778,32 @@ async function request(action, p = {}) {
         throw Error("Informe a data de início do ciclo para este funcionário.");
     }
     const id = save(type, data);
+    if (renamedFrom) {
+      for (const e of entity("employee").filter(
+        (e) => e[catalogField] === renamedFrom,
+      ))
+        save("employee", { ...e, [catalogField]: data.name });
+      if (type === "department")
+        for (const h of entity("holiday").filter((h) =>
+          h.departments?.includes(renamedFrom),
+        ))
+          save("holiday", {
+            ...h,
+            departments: h.departments.map((d) =>
+              d === renamedFrom ? data.name : d,
+            ),
+          });
+      if (type === "department")
+        for (const u of all("SELECT id,departments FROM users")) {
+          const list = JSON.parse(u.departments || "[]");
+          if (list.includes(renamedFrom))
+            run(
+              "UPDATE users SET departments=? WHERE id=?",
+              JSON.stringify(list.map((d) => (d === renamedFrom ? data.name : d))),
+              u.id,
+            );
+        }
+    }
     if (type === "employee" && !data.id && data.scheduleId)
       save("assignment", {
         employeeId: id,
@@ -614,6 +812,32 @@ async function request(action, p = {}) {
         cycleStart: data.cycleStart,
       });
     return id;
+  }
+  if (action === "remove") {
+    requireRole("Administrador");
+    const { type, id } = p;
+    if (!["department", "sector", "jobTitle", "holiday"].includes(type))
+      throw Error("Cadastro inválido.");
+    const item = entity(type).find((x) => x.id === id);
+    if (!item) throw Error("Cadastro não encontrado.");
+    if (type === "holiday") {
+      if (holidayLocked(item)) throw Error("Competência fechada.");
+    } else if (
+      entity("employee").some((e) => e[catalogFields[type]] === item.name)
+    )
+      throw Error(
+        "Este cadastro está em uso por funcionários. Desative-o em vez de excluir.",
+      );
+    else if (
+      type === "department" &&
+      entity("holiday").some((h) => h.departments?.includes(item.name))
+    )
+      throw Error(
+        "Este departamento está vinculado a feriados. Ajuste os feriados antes de excluir.",
+      );
+    run("DELETE FROM entities WHERE id=? AND type=?", id, type);
+    audit("Excluir " + type, { previous: JSON.stringify(item) });
+    return true;
   }
   if (action === "preview") {
     requireRole("Administrador");

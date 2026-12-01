@@ -100,6 +100,10 @@ function validateSchedule(s) {
         throw Error(
           "Preencha entradas e saídas em pares, sem deixar horários intermediários vazios.",
         );
+      if (row.overnight && !timePattern.test(row.turnEnd || ""))
+        throw Error("Informe até que horário vai a virada noturna.");
+      if (row.dsr && row.times.length)
+        throw Error("O DSR deve ficar em um dia sem horário de trabalho.");
       const times = ordered(row.times);
       if (
         times.some((t, i) => i && t <= times[i - 1]) ||

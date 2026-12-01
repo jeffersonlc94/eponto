@@ -247,14 +247,67 @@ app
         `Array.from(document.querySelectorAll('nav button')).find(b=>b.textContent.includes('Apuração de ponto')).click()`,
       );
       await wait(150);
+      assert.equal(
+        await a.webContents.executeJavaScript(
+          "!!document.querySelector('.apuration-filter')",
+        ),
+        true,
+      );
+      assert.equal(
+        await a.webContents.executeJavaScript(
+          "!!document.querySelector('.apuracao')",
+        ),
+        false,
+      );
+      assert.equal(
+        await a.webContents.executeJavaScript(
+          "document.querySelector('main').textContent.includes('Fechamento mensal')",
+        ),
+        false,
+      );
+      assert.equal(
+        await a.webContents.executeJavaScript(
+          "document.querySelector('.ap-query-period').getBoundingClientRect().left >= document.querySelector('main').getBoundingClientRect().left",
+        ),
+        true,
+      );
+      fs.writeFileSync(
+        "tests/apuracao-filtros-smoke.png",
+        (await a.webContents.capturePage()).toPNG(),
+      );
       await a.webContents.executeJavaScript(
-        `const selector=document.querySelector('.filters select');selector.value=${JSON.stringify(employee.id)};selector.dispatchEvent(new Event('change',{bubbles:true}));`,
+        `const filter=document.querySelector('.apuration-filter');
+        const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;
+        setter.call(filter.querySelector('[name=from]'),'2026-10-01');filter.querySelector('[name=from]').dispatchEvent(new Event('input',{bubbles:true}));
+        setter.call(filter.querySelector('[name=to]'),'2026-10-24');filter.querySelector('[name=to]').dispatchEvent(new Event('input',{bubbles:true}));
+        filter.querySelector('input[type=checkbox][value="${employee.id}"]').click();
+        filter.querySelector('input[type=checkbox][value="${state.employees.find((e) => e.name.startsWith("Carla")).id}"]').click();`,
       );
       await wait(150);
       await a.webContents.executeJavaScript(
-        `Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('Apurar período')).click()`,
+        "document.querySelector('.apuration-filter').requestSubmit()",
       );
       await wait(700);
+      await a.webContents.executeJavaScript(
+        "document.querySelector('.ap-team-trigger').click()",
+      );
+      await wait(100);
+      assert.equal(
+        await a.webContents.executeJavaScript(
+          "document.querySelectorAll('.ap-team-list > button').length",
+        ),
+        2,
+      );
+      await a.webContents.executeJavaScript(
+        "document.querySelector('.ap-team-trigger').click()",
+      );
+      await wait(100);
+      assert.equal(
+        await a.webContents.executeJavaScript(
+          "!!document.querySelector('.apuration-filter')",
+        ),
+        false,
+      );
       await a.webContents.executeJavaScript(`
         window.testTable=document.querySelector('.apuracao');
         document.querySelector('tr[data-date="2026-10-14"]').scrollIntoView({block:'center'});
@@ -392,6 +445,164 @@ app
       assert.equal(
         fs.readFileSync(path.join(dir, "cartao.pdf")).subarray(0, 4).toString(),
         "%PDF",
+      );
+      await a.webContents.executeJavaScript(
+        "document.querySelector('.ap-team-trigger').click()",
+      );
+      await wait(100);
+      await a.webContents.executeJavaScript(
+        `document.querySelector('.ap-team-list [data-employee="${state.employees.find((e) => e.name.startsWith("Carla")).id}"]').click()`,
+      );
+      await wait(500);
+      assert.equal(
+        await a.webContents.executeJavaScript(
+          "document.querySelector('.ap-employee-heading h2').textContent",
+        ),
+        state.employees.find((e) => e.name.startsWith("Carla")).name,
+      );
+      await a.webContents.executeJavaScript(
+        "Array.from(document.querySelectorAll('.ap-review-bar button')).find(b=>b.textContent.includes('Próxima pendência')).click()",
+      );
+      await wait(400);
+      assert.equal(
+        await a.webContents.executeJavaScript(
+          "document.querySelector('.ap-day-filters [data-filter=pending]').getAttribute('aria-pressed')",
+        ),
+        "true",
+      );
+      assert.equal(
+        await a.webContents.executeJavaScript(
+          "document.querySelector('.ap-day-open[aria-expanded=true]').closest('tr').dataset.date",
+        ),
+        "2026-10-22",
+      );
+      assert.ok(
+        (
+          await a.webContents.executeJavaScript(
+            "document.querySelector('.ap-day-detail').textContent",
+          )
+        ).includes("Editar batidas"),
+      );
+      await a.webContents.executeJavaScript(
+        "document.querySelector('.ap-day-detail').scrollIntoView({block:'center'})",
+      );
+      fs.writeFileSync(
+        "tests/apuracao-dia-smoke.png",
+        (await a.webContents.capturePage()).toPNG(),
+      );
+      await a.webContents.executeJavaScript(
+        "Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('Alterar filtros')).click()",
+      );
+      await wait(150);
+      assert.equal(
+        await a.webContents.executeJavaScript(
+          "document.querySelector('.apuration-filter [name=from]').value",
+        ),
+        "2026-10-01",
+      );
+      assert.equal(
+        await a.webContents.executeJavaScript(
+          "document.querySelectorAll('.employee-choice input:checked').length",
+        ),
+        2,
+      );
+      await a.webContents.executeJavaScript(
+        "document.querySelector('[name=onlyIssues]').click();document.querySelector('.apuration-filter').requestSubmit()",
+      );
+      await wait(500);
+      assert.equal(
+        await a.webContents.executeJavaScript(
+          "document.querySelector('.ap-day-filters [data-filter=issues]').getAttribute('aria-pressed')==='true'",
+        ),
+        true,
+      );
+      assert.equal(
+        await a.webContents.executeJavaScript(
+          "!!document.querySelector('tr[data-date=\"2026-10-06\"]')",
+        ),
+        false,
+      );
+      assert.equal(
+        await a.webContents.executeJavaScript(
+          "!!document.querySelector('tr[data-date=\"2026-10-05\"]')",
+        ),
+        true,
+      );
+      await a.webContents.executeJavaScript("window.scrollTo(0,0)");
+      await wait(200);
+      fs.writeFileSync(
+        "tests/apuracao-resultado-smoke.png",
+        (await a.webContents.capturePage()).toPNG(),
+      );
+      await a.webContents.executeJavaScript(
+        "document.querySelector('.ap-day-filters [data-filter=extra]').click()",
+      );
+      await wait(100);
+      assert.equal(
+        await a.webContents.executeJavaScript(
+          "document.querySelectorAll('.ap-grid tr[data-date]').length",
+        ),
+        2,
+      );
+      await a.webContents.executeJavaScript(
+        "document.querySelector('.ap-columns summary').click()",
+      );
+      await wait(100);
+      assert.equal(
+        await a.webContents.executeJavaScript(
+          "!!document.querySelector('.ep-apuracao')",
+        ),
+        true,
+      );
+      assert.equal(
+        await a.webContents.executeJavaScript(
+          "document.querySelectorAll('.ep-apuracao tr[data-date]').length",
+        ),
+        2,
+      );
+      await a.webContents.executeJavaScript(
+        "document.querySelector('.ap-columns').removeAttribute('open');document.querySelector('.ap-day-filters [data-filter=all]').click()",
+      );
+      await wait(100);
+      assert.equal(
+        await a.webContents.executeJavaScript(
+          "document.querySelectorAll('.ap-grid tr[data-date]').length",
+        ),
+        24,
+      );
+      a.setSize(430, 960);
+      await wait(300);
+      assert.equal(
+        await a.webContents.executeJavaScript(
+          "document.documentElement.scrollWidth<=window.innerWidth+1",
+        ),
+        true,
+      );
+      assert.equal(
+        await a.webContents.executeJavaScript(
+          "['.ap-team','.ap-employee-heading','.ap-metrics','.ap-day-content'].every(s=>document.querySelector(s).getBoundingClientRect().right<=document.querySelector('.ap-workspace').getBoundingClientRect().right)",
+        ),
+        true,
+      );
+      fs.writeFileSync(
+        "tests/apuracao-mobile-smoke.png",
+        (await a.webContents.capturePage()).toPNG(),
+      );
+      a.setSize(1440, 960);
+      await wait(150);
+      await a.webContents.executeJavaScript(
+        "Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('Alterar filtros')).click()",
+      );
+      await wait(150);
+      await a.webContents.executeJavaScript(
+        `(()=>{const selector=document.querySelector('.apuration-filter [name=department]');selector.value=${JSON.stringify(state.employees.find((e) => e.name.startsWith("João")).department)};selector.dispatchEvent(new Event('change',{bubbles:true}));})()`,
+      );
+      await wait(100);
+      assert.equal(
+        await a.webContents.executeJavaScript(
+          "document.querySelector('.apf-footer').textContent.includes('2 funcionários no filtro') && !document.querySelector('.apuration-filter button:not([type=button])').disabled",
+        ),
+        true,
       );
       const b = new BrowserWindow({
         show: false,

@@ -23,7 +23,13 @@ const columns = [
   ["bank", "Banco total", "cálculo"],
   ["balance", "Saldo", "cálculo"],
 ] as const;
-export function ApuracaoTable({ report, canManage, onReview, onJustify }: any) {
+export function ApuracaoTable({
+  report,
+  canManage,
+  onReview,
+  onJustify,
+  onlyIssues = false,
+}: any) {
   const [groups, setGroups] = useState<any>({
     apuração: true,
     cálculo: false,
@@ -32,6 +38,17 @@ export function ApuracaoTable({ report, canManage, onReview, onJustify }: any) {
   const pending = report.rows.some((r: any) => r.pending),
     slots = Math.max(6, ...report.rows.map((r: any) => r.times.length));
   const visible = columns.filter((c) => groups[c[2]]);
+  const rows = onlyIssues
+    ? report.rows.filter(
+        (r: any) =>
+          !r.future &&
+          (r.pending ||
+            r.absence ||
+            r.missing > 0 ||
+            r.late > 0 ||
+            r.extra > 0),
+      )
+    : report.rows;
   return (
     <div className="apuracao ep-apuracao">
       <div className="period-overview">
@@ -61,6 +78,17 @@ export function ApuracaoTable({ report, canManage, onReview, onJustify }: any) {
           </span>
         </div>
       </div>
+      {onlyIssues && (
+        <p className="form-help">
+          Exibindo {rows.length} dia(s) com ocorrências. Os resumos e totais
+          consideram todo o período.
+        </p>
+      )}
+      {onlyIssues && !rows.length && (
+        <p className="banner" role="status">
+          Nenhuma ocorrência encontrada para este funcionário no período.
+        </p>
+      )}
       <div className="apuracao-tools">
         <details className="column-menu">
           <summary>Exibir colunas</summary>
@@ -124,7 +152,7 @@ export function ApuracaoTable({ report, canManage, onReview, onJustify }: any) {
             </tr>
           </thead>
           <tbody>
-            {report.rows.map((r: any) => {
+            {rows.map((r: any) => {
               const rest = r.holiday
                 ? "Feriado"
                 : r.rest

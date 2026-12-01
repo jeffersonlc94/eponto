@@ -1,10 +1,159 @@
 import React, { useEffect, useRef, useState } from "react";
-import { X, Clock3, History, FileCheck2, Fingerprint } from "lucide-react";
+import {
+  X,
+  History,
+  FileCheck2,
+  Fingerprint,
+  Plus,
+  Save,
+  Eraser,
+} from "lucide-react";
 import { Justifications } from "./Justifications";
 const fmt = (n: any) =>
   n == null
     ? "Pendente"
     : `${String(Math.floor(n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}`;
+function PunchReview({ row, employee, busy, focusIndex, onAction, onClose }: any) {
+  const pairs = (n: number) => Math.max(3, Math.ceil(n / 2));
+  const [count, setCount] = useState(
+    pairs(Math.max(row.times.length, row.expectedTimes?.length || 0)),
+  );
+  const [times, setTimes] = useState<string[]>(row.times);
+  const [reason, setReason] = useState("");
+  const [problem, setProblem] = useState("");
+  const set = (i: number, value: string) => {
+    const next = [...times];
+    next[i] = value;
+    setTimes(next);
+  };
+  const original = row.times.filter((_: string, i: number) => !row.adjusted?.[i]);
+  return (
+    <form
+      className="punch-review"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const values = Array.from({ length: count * 2 }, (_, i) =>
+          (times[i] || "").trim(),
+        );
+        const last = values.reduce((n, v, i) => (v ? i : n), -1);
+        if (values.slice(0, last + 1).some((v) => !v)) {
+          setProblem(
+            "Preencha as marcações em sequência, sem deixar horários intermediários vazios.",
+          );
+          return;
+        }
+        if (!reason.trim()) {
+          setProblem("Informe a justificativa da revisão.");
+          return;
+        }
+        setProblem("");
+        onAction(
+          "adjust",
+          {
+            employeeId: employee.id,
+            date: row.date,
+            times: values.filter(Boolean),
+            reason: reason.trim(),
+          },
+          onClose,
+        );
+      }}
+    >
+      <div className="punch-review-origin">
+        <span>Marcações do relógio</span>
+        <strong>{original.length ? original.join(" · ") : "Nenhuma"}</strong>
+        {row.expectedTimes?.length > 0 && (
+          <>
+            <span>Jornada prevista</span>
+            <strong>{row.expectedTimes.join(" · ")}</strong>
+          </>
+        )}
+      </div>
+      <div className="punch-review-pairs">
+        {Array.from({ length: count }, (_, p) => (
+          <fieldset key={p}>
+            <legend>
+              {p + 1}º período
+              {row.expectedTimes?.[p * 2] && (
+                <small>
+                  previsto {row.expectedTimes[p * 2]} –{" "}
+                  {row.expectedTimes[p * 2 + 1] || ""}
+                </small>
+              )}
+            </legend>
+            {[0, 1].map((o) => {
+              const i = p * 2 + o;
+              return (
+                <label key={i}>
+                  {o ? "Saída" : "Entrada"}
+                  <input
+                    name={"time" + i}
+                    type="time"
+                    value={times[i] || ""}
+                    autoFocus={
+                      focusIndex === i || (focusIndex == null && i === 0)
+                    }
+                    onChange={(e) => set(i, e.target.value)}
+                  />
+                </label>
+              );
+            })}
+          </fieldset>
+        ))}
+      </div>
+      <div className="punch-review-tools">
+        <button
+          type="button"
+          className="link"
+          onClick={() => setCount(count + 1)}
+        >
+          <Plus size={14} /> Adicionar período
+        </button>
+        <button
+          type="button"
+          className="link"
+          onClick={() => setTimes([])}
+          disabled={!times.some(Boolean)}
+        >
+          <Eraser size={14} /> Limpar horários
+        </button>
+      </div>
+      <label className="punch-review-reason">
+        Justificativa da revisão / correção
+        <textarea
+          name="reason"
+          rows={2}
+          value={reason}
+          placeholder="Ex.: Esqueceu de registrar a saída; horário confirmado pelo gestor."
+          onChange={(e) => setReason(e.target.value)}
+        />
+      </label>
+      <p className="form-help">
+        Confirme a sequência de entradas e saídas em pares. Para jornada
+        noturna, inclua os horários do dia seguinte após os do dia inicial. As
+        marcações originais permanecem inalteradas.
+      </p>
+      {problem && (
+        <div className="error" role="alert">
+          {problem}
+        </div>
+      )}
+      <div className="modal-footer">
+        <button
+          type="button"
+          className="secondary"
+          disabled={busy}
+          onClick={onClose}
+        >
+          Voltar
+        </button>
+        <button disabled={busy}>
+          <Save size={16} /> {busy ? "Salvando…" : "Salvar revisão"}
+        </button>
+      </div>
+    </form>
+  );
+}
 export function DayAdjustment({
   row,
   employee,
@@ -12,10 +161,11 @@ export function DayAdjustment({
   busy,
   error,
   onClose,
-  onReview,
+  initialTab = "new",
+  focusIndex,
   onAction,
 }: any) {
-  const [tab, setTab] = useState("new");
+  const [tab, setTab] = useState(row.future ? "new" : initialTab);
   const [draft, setDraft] = useState<any>({
     employeeId: employee.id,
     from: row.date,
@@ -26,9 +176,10 @@ export function DayAdjustment({
     const previous = document.activeElement as HTMLElement;
     const overflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    panel.current
-      ?.querySelector<HTMLElement>("button")
-      ?.focus({ preventScroll: true });
+    if (!panel.current?.contains(document.activeElement))
+      panel.current
+        ?.querySelector<HTMLElement>("button")
+        ?.focus({ preventScroll: true });
     return () => {
       document.body.style.overflow = overflow;
       previous?.focus({ preventScroll: true });
@@ -81,7 +232,10 @@ export function DayAdjustment({
               TRATAMENTO DO DIA · {row.date.split("-").reverse().join("/")}
             </span>
             <h2 id="day-adjustment-title">{employee.name}</h2>
-            <p>Registre a ausência e continue na mesma apuração.</p>
+            <p>
+              Revise as batidas ou registre ausência, folga ou abono sem sair
+              da apuração.
+            </p>
           </div>
           <button
             className="icon"
@@ -126,7 +280,12 @@ export function DayAdjustment({
           >
             <History size={16} /> Lançamentos ({records.length})
           </button>
-          <button disabled={busy || row.future} onClick={onReview}>
+          <button
+            role="tab"
+            aria-selected={tab === "review"}
+            disabled={busy || row.future}
+            onClick={() => setTab("review")}
+          >
             <Fingerprint size={16} /> Revisar batidas
           </button>
         </div>
@@ -136,7 +295,16 @@ export function DayAdjustment({
               {error}
             </div>
           )}
-          {tab === "history" ? (
+          {tab === "review" ? (
+            <PunchReview
+              row={row}
+              employee={employee}
+              busy={busy}
+              focusIndex={focusIndex}
+              onAction={onAction}
+              onClose={onClose}
+            />
+          ) : tab === "history" ? (
             <div className="day-records">
               {!records.length && (
                 <p className="muted">

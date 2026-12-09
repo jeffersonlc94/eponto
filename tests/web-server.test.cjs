@@ -70,3 +70,43 @@ test("servidor local valida origem, isola sessões, serializa ações e serve ap
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+test("sessões anônimas não bloqueiam o login nem derrubam quem já entrou", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "eponto-http-"));
+  fs.writeFileSync(path.join(root, "index.html"), "<h1>ePonto</h1>");
+  const local = createWebServer({
+    root,
+    port: 0,
+    execute: async (ctx, action, data) => {
+      if (action === "login") ctx.session = { name: data.name };
+      return { session: ctx.session };
+    },
+  });
+  const url = await local.start();
+  const api = (action, data = {}, cookie = "") =>
+    fetch(url + "/api", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-ePonto-Client": "browser",
+        Origin: url,
+        Cookie: cookie,
+      },
+      body: JSON.stringify({ action, data }),
+    });
+  try {
+    const owner = await api("login", { name: "dono" });
+    const ownerCookie = owner.headers.get("set-cookie").split(";")[0];
+    for (let i = 0; i < 140; i++) assert.equal((await api("status")).status, 200);
+    assert.equal(local.sessions.size, 128);
+    assert.equal(
+      (await (await api("status", {}, ownerCookie)).json()).data.session.name,
+      "dono",
+    );
+    const late = await api("login", { name: "novo" });
+    assert.equal(late.status, 200);
+    assert.equal((await late.json()).data.session.name, "novo");
+  } finally {
+    await local.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

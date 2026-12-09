@@ -1,4 +1,3 @@
-/* Funcionários e cadastros gerais. */
 .emp-form,
 .cat,
 .emp-list {
@@ -12,7 +11,6 @@
   --emp-danger-bg: #4a2320;
 }
 
-/* Formulário */
 .emp-form {
   background: var(--panel);
   border: 1px solid var(--border);
@@ -284,7 +282,6 @@
   padding: 10px 18px;
 }
 
-/* Lista de funcionários */
 .emp-person {
   display: flex;
   align-items: center;
@@ -323,7 +320,6 @@
   color: var(--muted);
 }
 
-/* Cadastros gerais */
 .cat.panel {
   padding: 0;
   overflow: hidden;
@@ -569,7 +565,6 @@
   gap: 4px;
 }
 
-/* Janela de cadastro */
 .cat-dialog {
   width: min(720px, calc(100vw - 32px));
   max-height: calc(100vh - 48px);
@@ -663,7 +658,6 @@
     grid-template-columns: 1fr;
   }
 }
-/* Anula a altura fixa e o fundo da regra global de header. */
 .emp-head,
 .dark .emp-head,
 .cat-dialog > header,

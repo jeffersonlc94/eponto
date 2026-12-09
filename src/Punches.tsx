@@ -61,7 +61,6 @@ const initials = (name: string) =>
 const PAGE = 40;
 
 export function PunchesPage({ state, employees, canManage, onNewEmployee }: any) {
-  // Abre no mês atual; se não houver batidas nele, no mês da batida mais recente.
   const [initialFrom, initialTo] = (() => {
     const [a, b] = range("month");
     const latest = state.records.reduce(
@@ -138,7 +137,6 @@ export function PunchesPage({ state, employees, canManage, onNewEmployee }: any)
     ],
     ["IDs sem cadastro", unknownIds.length, UserPlus, unknownIds.length ? "bad" : ""],
   ];
-  // Agrupa por dia e funcionário, como um espelho das batidas.
   const groups: any[] = [];
   for (const r of records) {
     const e: any = byClock.get(r.EnNo);

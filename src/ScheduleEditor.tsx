@@ -32,7 +32,6 @@ export const toMin = (s: string) =>
   s ? Number(s.slice(0, 2)) * 60 + Number(s.slice(3)) : 0;
 export const hh = (n: number) =>
   `${String(Math.floor(n / 60)).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}`;
-/** Minutos em ordem, somando 24h quando a jornada atravessa a meia-noite. */
 const timeline = (times: string[]) => {
   let prev = 0,
     offset = 0;
@@ -125,17 +124,17 @@ const cycleTemplates: any = {
 const flags = [
   [
     "freeLunch",
-    "Almoço livre",
+    "Intervalo flexível",
     "O intervalo pode ser deslocado, mantendo a duração prevista. Desmarcado, os horários do intervalo são comparados com a jornada.",
   ],
   [
     "compensated",
-    "Compensação",
+    "Compensa no dia",
     "Compara o total do dia com a carga prevista e compensa entradas e saídas no próprio dia. Desmarcada, atrasos e extras ficam separados.",
   ],
   [
     "neutral",
-    "Dia neutro",
+    "Dia opcional",
     "Sem marcações, o dia vira folga. Com marcações, aplica-se o horário cadastrado.",
   ],
 ];
@@ -144,7 +143,6 @@ const dsrHelp =
   "Descanso semanal remunerado. Marque o dia de folga semanal (normalmente o domingo). Uma falta sem justificativa nos seis dias anteriores indica DSR perdido na apuração.";
 const nightHelp =
   "Quando o turno vira a noite e termina na madrugada do dia seguinte, informe até que horário as batidas do dia seguinte pertencem ao dia anterior. Ex.: entrada 18:00 e saída 07:00 com virada até 12:00.";
-/** O turno atravessa a meia-noite? */
 const crossesMidnight = (times: string[]) =>
   (timeline(times).at(-1) || 0) >= 1440;
 
@@ -273,7 +271,6 @@ export function ScheduleEditor({
         if (r.day !== day) return r;
         const next = { ...r, [name]: value };
         if (name === "times") {
-          // Turno que passa da meia-noite já sugere a virada noturna.
           if (crossesMidnight(value) && !r.overnight) {
             next.overnight = true;
             next.turnEnd = r.turnEnd || "12:00";
@@ -345,7 +342,7 @@ export function ScheduleEditor({
     }
   });
   if (!cyclic && !rows.some((r: any) => r.dsr))
-    issues.push("Nenhum dia marcado como DSR (aba DSR).");
+    issues.push("Nenhum dia marcado como DSR (aba Descanso).");
   if (weeklyLoad > 44 * 60)
     issues.push(
       `Carga semanal ${cyclic ? "média " : ""}de ${hh(weeklyLoad)} acima de 44h.`,
@@ -449,8 +446,8 @@ export function ScheduleEditor({
         )}
         <div className="sch-tabs-bar" role="tablist" aria-label="Configuração da jornada">
           {[
-            ["horarios", "Horários", Clock3],
-            ["dsr", "DSR", CalendarCheck],
+            ["horarios", "Dias e horários", Clock3],
+            ["dsr", "Descanso (DSR)", CalendarCheck],
           ].map(([value, text, Icon]: any) => (
             <button
               key={value}
@@ -476,7 +473,7 @@ export function ScheduleEditor({
               <p className="sch-dsr-help">
                 Escolha {cyclic ? "o dia do ciclo" : "o dia da semana"} que é o
                 DSR. Só dias sem horário de trabalho podem ser DSR — para usar
-                outro dia, deixe-o sem horário na aba Horários.
+                outro dia, deixe-o sem horário na aba Dias e horários.
               </p>
               <div className="sch-dsr-days" role="group" aria-label="Dias de DSR">
                 {order.map((day: number) => {
@@ -672,13 +669,13 @@ export function ScheduleEditor({
                   </caption>
                   <thead>
                     <tr>
-                      <th scope="col">Dia</th>
-                      {Array.from({ length: slots }, (_, i) => (
-                        <th scope="col" key={i} className="sch-time-col">
-                          {i % 2 ? "Saída" : "Entrada"} {Math.floor(i / 2) + 1}
+                      <th scope="col" rowSpan={2}>Dia</th>
+                      {Array.from({ length: slots / 2 }, (_, p) => (
+                        <th scope="colgroup" colSpan={2} key={p} className="sch-period-head">
+                          {p + 1}º período
                         </th>
                       ))}
-                      <th scope="col" className="sch-bar-col">
+                      <th scope="col" rowSpan={2} className="sch-bar-col">
                         <span className="sch-scale">
                           <b>0h</b>
                           <b>6h</b>
@@ -687,18 +684,25 @@ export function ScheduleEditor({
                           <b>24h</b>
                         </span>
                       </th>
-                      <th scope="col">Total</th>
+                      <th scope="col" rowSpan={2}>Carga do dia</th>
                       {flags.map(([name, text, help]) => (
-                        <th scope="col" key={name} title={help} className="sch-flag-col">
+                        <th scope="col" rowSpan={2} key={name} title={help} className="sch-flag-col">
                           {text}
                         </th>
                       ))}
-                      <th scope="col" title={nightHelp} className="sch-night-col">
+                      <th scope="col" rowSpan={2} title={nightHelp} className="sch-night-col">
                         Virada noturna
                       </th>
-                      <th scope="col">
+                      <th scope="col" rowSpan={2}>
                         <span className="sr-only">Ações</span>
                       </th>
+                    </tr>
+                    <tr className="sch-sub-head">
+                      {Array.from({ length: slots }, (_, i) => (
+                        <th scope="col" key={i} className="sch-time-col">
+                          {i % 2 ? "Fim" : "Início"}
+                        </th>
+                      ))}
                     </tr>
                   </thead>
                   <tbody>
@@ -716,7 +720,7 @@ export function ScheduleEditor({
                             <td key={i} className="sch-time-col">
                               <input
                                 type="time"
-                                aria-label={`${label(day)} ${i % 2 ? "Saída" : "Entrada"} ${Math.floor(i / 2) + 1}`}
+                                aria-label={`${label(day)} ${i % 2 ? "fim" : "início"} do ${Math.floor(i / 2) + 1}º período`}
                                 value={r.times[i] || ""}
                                 disabled={busy}
                                 onChange={(e) => {
@@ -808,8 +812,8 @@ export function ScheduleEditor({
                     <tr>
                       <th scope="row" colSpan={slots + 2}>
                         {cyclic
-                          ? `Total do ciclo (${draft.cycle.length} dias)`
-                          : "Total semanal"}
+                          ? `Carga do ciclo (${draft.cycle.length} dias)`
+                          : "Carga semanal"}
                       </th>
                       <td className="sch-total">{hh(periodTotal)}</td>
                       <td colSpan={flags.length + 2} />

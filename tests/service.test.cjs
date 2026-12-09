@@ -37,7 +37,6 @@ Module._load = function (name, ...args) {
 const service = require("../electron/main.cjs");
 Module._load = loader;
 service.init();
-// Fictional test accounts accept the test document; production requires the user's explicit action.
 const call = async (action, data) => {
   const result = await service.request(action, data);
   if (action === "login") {
@@ -160,19 +159,20 @@ test("fluxo integrado SQLite, importação idempotente, histórico, exportação
   });
   assert.equal(report.rows[0].worked, 495);
   assert.equal((await call("state")).records.length, 16);
-  savePath = path.join(dir, "report.xlsx");
-  await call("excel", {
+  const excel = await call("excel", {
     employeeId: employee,
     from: "2026-10-21",
     to: "2026-10-21",
   });
-  assert.ok(fs.statSync(savePath).size > 1000);
-  savePath = path.join(dir, "report.pdf");
-  await call("pdf", {
+  assert.equal(excel.file, "cartao-ponto-2026-10-21-a-2026-10-21.xlsx");
+  assert.ok(Buffer.from(excel.base64, "base64").length > 1000);
+  const pdf = await call("pdf", {
     employeeId: employee,
     from: "2026-10-21",
     to: "2026-10-21",
   });
+  assert.equal(pdf.mime, "application/pdf");
+  assert.equal(Buffer.from(pdf.base64, "base64").subarray(0, 4).toString(), "%PDF");
   assert.ok(pdfHTML.includes("Funcionário teste"));
   assert.ok(pdfHTML.includes("08:15"));
   const viewer = await call("reportPreview", {
@@ -1083,4 +1083,247 @@ test("DSR sem desconto por falta quando a regra está desligada", async () => {
   assert.ok(rows.some((r) => r.absence));
   assert.equal(sunday.dsr, true);
   assert.ok(!sunday.dsrLost);
+});
+test("banco de horas: saldo acumulado, lançamentos, zerar e cancelar", async () => {
+  await call("login", { name: "admin", password: "test-123456789" });
+  const company = (await call("state")).company;
+  await call("save", {
+    type: "company",
+    data: { ...company, bankEnabled: true, compensateDelays: true },
+  });
+  const week = [0, 1, 2, 3, 4, 5, 6].map((day) => ({
+    day,
+    times: day >= 1 && day <= 5 ? ["08:00", "12:00"] : [],
+    compensated: true,
+  }));
+  const scheduleId = await call("save", {
+    type: "schedule",
+    data: { name: "Banco teste 4h", kind: "Semanal", week },
+  });
+  const employeeId = await call("save", {
+    type: "employee",
+    data: {
+      name: "Banco teste",
+      clockId: "9501",
+      admission: "2026-09-01",
+      scheduleId,
+      active: true,
+    },
+  });
+  selected = path.join(dir, "banco.txt");
+  fs.writeFileSync(
+    selected,
+    "No\tTMNo\tEnNo\tName\tGMNo\tMode\tDateTime\n" +
+      [
+        "2026/09/07 08:00:00",
+        "2026/09/07 13:00:00",
+        "2026/09/08 08:00:00",
+        "2026/09/08 11:00:00",
+      ]
+        .map((t, i) => `${i + 1}\t1\t9501\t\t0\t1\t${t}`)
+        .join("\n") +
+      "\n",
+  );
+  await call("preview");
+  await call("import");
+  const period = async (from, to) =>
+    call("report", { employeeId, from, to });
+  let r = await period("2026-09-07", "2026-09-08");
+  assert.equal(r.bankOpening, 0);
+  assert.deepEqual(
+    r.rows.map((x) => [x.bank, x.bankBalance]),
+    [
+      [60, 60],
+      [-60, 0],
+    ],
+  );
+  await assert.rejects(
+    call("bankEntry", {
+      employeeId,
+      date: "2026-09-08",
+      kind: "credit",
+      minutes: 120,
+    }),
+    /motivo/,
+  );
+  await call("bankEntry", {
+    employeeId,
+    date: "2026-09-08",
+    kind: "credit",
+    minutes: 120,
+    reason: "Ajuste de saldo inicial",
+  });
+  await call("bankEntry", {
+    employeeId,
+    date: "2026-09-08",
+    kind: "debit",
+    minutes: 30,
+    reason: "Pagamento de horas extras",
+  });
+  r = await period("2026-09-08", "2026-09-08");
+  assert.equal(r.bankOpening, 60);
+  assert.equal(r.rows[0].bankAdjust, 90);
+  assert.equal(r.rows[0].bankBalance, 90);
+  const reset = await call("bankEntry", {
+    employeeId,
+    date: "2026-09-08",
+    kind: "reset",
+    reason: "Fechamento do banco",
+  });
+  assert.equal((await period("2026-09-08", "2026-09-08")).bankClosing, 0);
+  await assert.rejects(
+    call("bankEntry", {
+      employeeId,
+      date: "2026-09-08",
+      kind: "reset",
+      reason: "De novo",
+    }),
+    /zerado/,
+  );
+  await call("cancelBankEntry", { id: reset, reason: "Lançado por engano" });
+  const summary = await call("bankSummary", { date: "2026-09-08" });
+  assert.equal(summary.enabled, true);
+  const mine = summary.rows.find((x) => x.employeeId === employeeId);
+  assert.equal(mine.balance, 90);
+  assert.equal(mine.start, "2026-09-07");
+  await call("save", { type: "company", data: company });
+});
+test("banco de horas: lista de saldos e extrato para imprimir", async () => {
+  await call("login", { name: "admin", password: "test-123456789" });
+  const state = await call("state");
+  const employee = state.employees.find((e) => e.name === "Banco teste");
+  await call("save", {
+    type: "company",
+    data: { ...state.company, bankEnabled: false },
+  });
+  await assert.rejects(
+    call("bankDocument", { kind: "list", date: "2026-09-08" }),
+    /Habilite/,
+  );
+  await call("save", {
+    type: "company",
+    data: { ...state.company, bankEnabled: true, compensateDelays: true },
+  });
+  const list = await call("bankDocument", {
+    kind: "list",
+    date: "2026-09-08",
+    ids: [employee.id],
+    filterLabel: "Departamento: todos",
+  });
+  assert.match(list.html, /Saldos dos colaboradores/);
+  assert.match(list.html, /Banco teste/);
+  assert.match(list.html, /\+01:30/);
+  const statement = await call("bankDocument", {
+    kind: "statement",
+    employeeId: employee.id,
+    from: "2026-09-07",
+    to: "2026-09-08",
+    onlyMoves: true,
+  });
+  assert.match(statement.html, /Ajuste de saldo inicial/);
+  assert.match(statement.html, /Pagamento de horas extras/);
+  assert.match(statement.html, /\(cancelado\)/);
+  assert.match(statement.html, /Saldo em 08\/09\/2026/);
+  await call("save", { type: "company", data: state.company });
+});
+test("segurança: limite de tentativas, sessão encerrada ao trocar a senha e jornada pelo gestor", async () => {
+  await call("login", { name: "admin", password: "test-123456789" });
+  const terms = require("../core/terms.cjs");
+  const accept = (ctx) =>
+    service.requestWithContext(ctx, "acceptTerms", {
+      version: terms.version,
+      documentHash: terms.documentHash,
+      fullName: "Pessoa fictícia de teste",
+      cpf: "12345678909",
+      agreed: true,
+    });
+  const employees = (await call("state")).employees;
+  const inside = await call("save", {
+    type: "employee",
+    data: { name: "Equipe norte", clockId: "9601", department: "Norte teste", active: true },
+  });
+  const outside = await call("save", {
+    type: "employee",
+    data: { name: "Equipe sul", clockId: "9602", department: "Sul teste", active: true },
+  });
+  const scheduleId = (await call("state")).schedules[0].id;
+  await call("user", {
+    name: "gestor-norte",
+    password: "GestorNorte123",
+    role: "RH/Gestor",
+    departments: ["Norte teste"],
+  });
+  const adminCtx = { session: null, preview: [] };
+  const admin = (action, data = {}) =>
+    service.requestWithContext(adminCtx, action, data);
+  await admin("login", { name: "admin", password: "test-123456789" });
+  await accept(adminCtx);
+  const gestor = { session: null, preview: [] };
+  await service.requestWithContext(gestor, "login", {
+    name: "gestor-norte",
+    password: "GestorNorte123",
+  });
+  await accept(gestor);
+
+  await service.requestWithContext(gestor, "save", {
+    type: "assignment",
+    data: { employeeId: inside, scheduleId, effective: "2027-02-01" },
+  });
+  await assert.rejects(
+    service.requestWithContext(gestor, "save", {
+      type: "assignment",
+      data: { employeeId: outside, scheduleId, effective: "2027-02-01" },
+    }),
+    /fora do seu acesso/,
+  );
+
+  const user = (await admin("state")).users.find((u) => u.name === "gestor-norte");
+  await admin("user", { ...user, password: "GestorNorte456" });
+  await assert.rejects(
+    service.requestWithContext(gestor, "state"),
+    /sessão foi encerrada/,
+  );
+  assert.equal(gestor.session, null);
+  const status = await service.requestWithContext(gestor, "status");
+  assert.equal(status.session, null);
+
+  const fresh = { session: null, preview: [] };
+  const logged = await service.requestWithContext(fresh, "login", {
+    name: "gestor-norte",
+    password: "GestorNorte456",
+  });
+  assert.equal(logged.credential, undefined);
+
+  const attacker = { session: null, preview: [] };
+  for (let i = 0; i < 4; i++)
+    await assert.rejects(
+      service.requestWithContext(attacker, "login", {
+        name: "gestor-norte",
+        password: "errada" + i,
+      }),
+      /inválidos/,
+    );
+  await assert.rejects(
+    service.requestWithContext(attacker, "login", {
+      name: "gestor-norte",
+      password: "errada-final",
+    }),
+    /Muitas tentativas/,
+  );
+  await assert.rejects(
+    service.requestWithContext(attacker, "login", {
+      name: "Gestor-Norte",
+      password: "GestorNorte456",
+    }),
+    /Muitas tentativas/,
+  );
+  const audit = (await admin("state")).audit.map((a) => a.action);
+  assert.ok(audit.includes("Login recusado"));
+  assert.ok(audit.includes("Login bloqueado por tentativas"));
+  const again = { session: null, preview: [] };
+  await service.requestWithContext(again, "login", {
+    name: "admin",
+    password: "test-123456789",
+  });
+  assert.ok(employees.length > 0);
 });

@@ -27,25 +27,26 @@ const toMinutes = (t: string) => {
 const week = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
 
 export const columnGroups: any = {
-  apuracao: "Apuração",
-  calculo: "Cálculo",
+  apuracao: "Horas do dia",
+  calculo: "Detalhamento",
   banco: "Banco de horas",
-  ajuste: "Ajuste",
+  ajuste: "Observações",
 };
 const columns = [
   ["worked", "Trabalhadas", "apuracao"],
-  ["night", "Noturnas", "apuracao"],
-  ["missing", "Faltas e atrasos", "apuracao"],
-  ["abono", "Abono", "apuracao"],
+  ["night", "Adic. noturno", "apuracao"],
+  ["missing", "Faltas / atrasos", "apuracao"],
+  ["abono", "Abonadas", "apuracao"],
   ["extra", "Extras", "apuracao"],
   ["planned", "Previstas", "calculo"],
   ["normal", "Normais", "calculo"],
   ["interval", "Intervalo", "calculo"],
   ["balance", "Saldo do dia", "calculo"],
-  ["bank", "Banco dia", "banco"],
-  ["bankRun", "Banco saldo", "banco"],
+  ["bank", "Banco no dia", "banco"],
+  ["bankAdjust", "Lançamentos", "banco"],
+  ["bankRun", "Saldo acumulado", "banco"],
 ] as const;
-const signed = new Set(["balance", "bank", "bankRun"]);
+const signed = new Set(["balance", "bank", "bankAdjust", "bankRun"]);
 
 export function dayStatus(row: any) {
   if (row.pending)
@@ -82,7 +83,6 @@ const explanation = (row: any) =>
             ? "Trabalho além da jornada prevista. Confira as marcações e as regras da jornada."
             : "Dia sem ocorrências.";
 
-/** Destaca batidas que se afastam do horário previsto em mais de 10 minutos. */
 function deviation(row: any, i: number) {
   const time = row.times[i],
     expected = row.expectedTimes?.[i];
@@ -113,19 +113,13 @@ export function ApuracaoGrid({
     ),
   );
   const pairs = Math.ceil(slots / 2);
-  const running: any = {};
-  allRows.reduce((acc: number, r: any) => {
-    acc += r.bank || 0;
-    running[r.date] = r.bank == null && !acc ? null : acc;
-    return acc;
-  }, 0);
   const value = (row: any, key: string) =>
-    key === "bankRun" ? running[row.date] : row[key];
+    key === "bankRun" ? row.bankBalance : row[key];
   const visible = columns.filter((c) => groups[c[2]]);
   const pending = allRows.some((r: any) => r.pending);
   const total = (key: string) =>
     key === "bankRun"
-      ? running[allRows.at(-1)?.date]
+      ? allRows.at(-1)?.bankBalance
       : allRows.reduce((n: number, r: any) => n + (r[key] || 0), 0);
   const tone = (key: string, n: any) =>
     n == null || !n
@@ -156,7 +150,7 @@ export function ApuracaoGrid({
                 <span className="sr-only">Situação</span>
               </th>
               <th className="ap-col-plan" scope="col">
-                Previsto
+                Jornada
               </th>
               {Array.from({ length: slots }, (_, i) => (
                 <th
@@ -164,7 +158,7 @@ export function ApuracaoGrid({
                   scope="col"
                   className={`ap-col-punch ${i % 2 ? "is-exit" : "is-entry"}`}
                 >
-                  {i % 2 ? "Saí." : "Ent."} {Math.floor(i / 2) + 1}
+                  {i % 2 ? "Saída" : "Entrada"} {Math.floor(i / 2) + 1}
                 </th>
               ))}
               {visible.map(([key, label]) => (
@@ -204,7 +198,9 @@ export function ApuracaoGrid({
                       ? ""
                       : row.abono && !row.missing
                         ? row.justificationLabels || "Justificado"
-                        : ""
+                        : row.absence
+                          ? "Ausente · nenhuma batida registrada"
+                          : ""
                 : "";
               return (
                 <React.Fragment key={row.date}>
@@ -255,9 +251,20 @@ export function ApuracaoGrid({
                     {fullDayLabel ? (
                       <td
                         colSpan={slots}
-                        className={`ap-full-day ${row.holiday ? "holiday" : row.dsrLost ? "dsr-lost" : row.rest ? "rest" : "justified"}`}
+                        className={`ap-full-day ${row.holiday ? "holiday" : row.dsrLost ? "dsr-lost" : row.rest ? "rest" : row.absence && !row.abono ? "absent" : "justified"}`}
                       >
-                        {fullDayLabel}
+                        {row.absence && !row.abono && canManage ? (
+                          <button
+                            type="button"
+                            className="ap-absent-fill"
+                            title="Incluir as batidas deste dia"
+                            onClick={() => onReview(row, 0)}
+                          >
+                            {fullDayLabel}
+                          </button>
+                        ) : (
+                          fullDayLabel
+                        )}
                       </td>
                     ) : (
                       Array.from({ length: slots }, (_, i) => {
@@ -268,7 +275,7 @@ export function ApuracaoGrid({
                           (i < row.times.length + (row.times.length % 2) ||
                             (row.absence &&
                               i < (row.expectedTimes?.length || 0)));
-                        const label = time || (missing ? "Falta" : "");
+                        const label = time || (missing ? "--:--" : "");
                         return (
                           <td
                             key={i}
@@ -314,11 +321,11 @@ export function ApuracaoGrid({
                       return (
                         <td
                           key={key}
-                          className={`ap-num ${row.pending && key !== "planned" && key !== "bankRun" ? "is-muted" : tone(key, n)}`}
+                          className={`ap-num ${row.pending && !["planned", "bankRun", "bankAdjust"].includes(key) ? "is-muted" : tone(key, n)}`}
                         >
-                          {row.future && key !== "planned" && key !== "bankRun"
+                          {row.future && !["planned", "bankRun", "bankAdjust"].includes(key)
                             ? ""
-                            : row.pending && key !== "planned" && key !== "bankRun"
+                            : row.pending && !["planned", "bankRun", "bankAdjust"].includes(key)
                               ? "—"
                               : n
                                 ? fmt(n)

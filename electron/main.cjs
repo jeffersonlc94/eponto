@@ -18,6 +18,7 @@ const {
   validDate,
 } = require("../core/schedules.cjs");
 const { reportHTML, reportsHTML } = require("../core/report.cjs");
+const { bankListHTML, bankStatementHTML } = require("../core/bank-report.cjs");
 const {
   defaultReasons,
   validateReason,
@@ -39,8 +40,18 @@ const consent = () => {
   const { cpf, ...rest } = record;
   return { ...rest, cpfMasked: maskCPF(cpf) };
 };
-const publicSession = () =>
-  session ? { ...session, termsAccepted: !!consent() } : null;
+const publicSession = () => {
+  if (!session) return null;
+  const { credential, ...rest } = session;
+  return { ...rest, termsAccepted: !!consent() };
+};
+const credentialOf = (salt) =>
+  crypto.createHash("sha256").update(String(salt)).digest("hex").slice(0, 32);
+const LOGIN_LIMIT = 5;
+const LOGIN_LOCK_MS = 15 * 60 * 1000;
+const loginFailures = new Map();
+const DUMMY_SALT = crypto.randomBytes(16).toString("hex");
+const DUMMY_HASH = crypto.scryptSync("", DUMMY_SALT, 64).toString("hex");
 const showDialog = (method, options) =>
   win ? dialog[method](win, options) : dialog[method](options);
 const all = (sql, ...args) => db.prepare(sql).all(...args);
@@ -83,7 +94,6 @@ function save(type, data) {
 }
 const catalogFields = { department: "department", sector: "sector", jobTitle: "job" };
 const photoPattern = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
-/** Feriado na data para o departamento, inclusive os que se repetem todo ano a partir do ano cadastrado. */
 function holidayOn(holidays, date, department) {
   return holidays.find(
     (h) =>
@@ -97,7 +107,6 @@ const shiftDate = (date, days) => {
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 };
-/** Horário até o qual as batidas do dia seguinte pertencem a um turno noturno. */
 const turnEnd = (schedule) =>
   schedule?.overnight && /^([01]\d|2[0-3]):[0-5]\d$/.test(schedule.turnEnd || "")
     ? schedule.turnEnd
@@ -181,20 +190,19 @@ function dataSnapshot() {
         ? all("SELECT * FROM audit ORDER BY id DESC LIMIT 300")
         : [],
     devices: entity("device"),
+    bankEntries: entity("bankEntry")
+      .filter((b) => employees.some((e) => e.id === b.employeeId))
+      .sort((a, b) => b.date.localeCompare(a.date) || b.at.localeCompare(a.at)),
   };
 }
-function report({ from, to, employeeId }) {
-  allowedEmployee(employeeId);
-  if (
-    !/^\d{4}-\d{2}-\d{2}$/.test(from) ||
-    !/^\d{4}-\d{2}-\d{2}$/.test(to) ||
-    from > to ||
-    Date.parse(to) - Date.parse(from) > 370 * 86400000
-  )
-    throw Error("Período inválido (máximo 371 dias).");
-  const state = dataSnapshot(),
-    employee = state.employees.find((e) => e.id === employeeId);
+function dayRows(state, employee, from, to) {
   const rows = [];
+  const byDate = new Map();
+  for (const r of state.records)
+    if (r.EnNo === employee.clockId) {
+      if (!byDate.has(r.date)) byDate.set(r.date, []);
+      byDate.get(r.date).push(r);
+    }
   const scheduleOn = (date) => {
     const assignment = state.assignments
       .filter((a) => a.employeeId === employee.id && a.effective <= date)
@@ -208,8 +216,7 @@ function report({ from, to, employeeId }) {
       schedule: daySchedule(scheduleVersion, date, assignment),
     };
   };
-  const punchesOn = (date) =>
-    state.records.filter((r) => r.EnNo === employee.clockId && r.date === date);
+  const punchesOn = (date) => byDate.get(date) || [];
   for (
     let d = new Date(from + "T12:00:00Z");
     d <= new Date(to + "T12:00:00Z");
@@ -222,7 +229,6 @@ function report({ from, to, employeeId }) {
     )
       continue;
     const { assignment, scheduleVersion, schedule } = scheduleOn(date);
-    // Turno noturno: batidas da madrugada até a virada pertencem ao dia anterior.
     const previousEnd = turnEnd(scheduleOn(shiftDate(date, -1)).schedule);
     const ownEnd = turnEnd(schedule);
     const original = [
@@ -268,7 +274,6 @@ function report({ from, to, employeeId }) {
         l.from <= date &&
         l.to >= date,
     );
-    // Approved absence can explain fewer complete pairs; odd or flagged punches still need review.
     if (
       result.pending &&
       !adjustment &&
@@ -373,9 +378,142 @@ function report({ from, to, employeeId }) {
           !r.abono &&
           !r.future,
       );
+  return rows;
+}
+function bankStartFor(state, employee) {
+  const valid = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d || "");
+  const first = state.records
+    .filter((r) => r.EnNo === employee.clockId)
+    .reduce((m, r) => (!m || r.date < m ? r.date : m), "");
+  const base = valid(state.company.bankStart) ? state.company.bankStart : first;
+  if (!valid(base)) return "";
+  return valid(employee.admission) && employee.admission > base
+    ? employee.admission
+    : base;
+}
+const bankEntriesOf = (state, employeeId) =>
+  (state.bankEntries || []).filter(
+    (e) => e.employeeId === employeeId && !e.canceled,
+  );
+function bankBalance(state, employee, until) {
+  const start = bankStartFor(state, employee);
+  const entries = bankEntriesOf(state, employee.id).filter(
+    (e) => e.date <= until,
+  );
+  let balance = entries.reduce((n, e) => n + e.minutes, 0),
+    pending = 0;
+  if (start && start <= until)
+    for (const row of dayRows(state, employee, start, until)) {
+      if (row.pending && !row.future) pending++;
+      balance += row.bank || 0;
+    }
+  return { balance, pending, start };
+}
+async function htmlToPdf(html) {
+  const w = new BrowserWindow({ show: false, webPreferences: { sandbox: true } });
+  try {
+    await w.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(html));
+    return await w.webContents.printToPDF({ pageSize: "A4", printBackground: true });
+  } finally {
+    w.destroy();
+  }
+}
+const fileDownload = (file, mime, buffer) => ({
+  file,
+  mime,
+  base64: Buffer.from(buffer).toString("base64"),
+});
+const PDF = "application/pdf";
+function bankDocument(p) {
+  const state = dataSnapshot();
+  if (!state.company.bankEnabled)
+    throw Error("Habilite o banco de horas para imprimir.");
+  if (p.kind === "statement") {
+    const content = report(
+      { employeeId: p.employeeId, from: p.from, to: p.to },
+      state,
+    );
+    const entries = (state.bankEntries || [])
+      .filter(
+        (b) =>
+          b.employeeId === p.employeeId && b.date >= p.from && b.date <= p.to,
+      )
+      .sort((a, b) => a.date.localeCompare(b.date));
+    return {
+      html: bankStatementHTML({
+        report: content,
+        entries,
+        onlyMoves: !!p.onlyMoves,
+      }),
+      file: "extrato-banco-de-horas.pdf",
+    };
+  }
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(p.date || "")
+    ? p.date
+    : new Date().toLocaleDateString("en-CA");
+  const ids = Array.isArray(p.ids) ? new Set(p.ids) : null;
+  const rows = state.employees
+    .filter((e) => !ids || ids.has(e.id))
+    .map((e) => {
+      const { balance, pending, start } = bankBalance(state, e, date);
+      return {
+        name: e.name,
+        registration: e.registration,
+        department: e.department,
+        balance,
+        pending,
+        start,
+      };
+    });
+  if (!rows.length) throw Error("Nenhum colaborador na lista.");
+  return {
+    html: bankListHTML({
+      company: state.company,
+      date,
+      filterLabel: String(p.filterLabel || "").slice(0, 200),
+      rows,
+    }),
+    file: "saldos-banco-de-horas.pdf",
+  };
+}
+function report({ from, to, employeeId }, preloaded) {
+  allowedEmployee(employeeId);
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(from) ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(to) ||
+    from > to ||
+    Date.parse(to) - Date.parse(from) > 370 * 86400000
+  )
+    throw Error("Período inválido (máximo 371 dias).");
+  const state = preloaded || dataSnapshot(),
+    employee = state.employees.find((e) => e.id === employeeId);
+  const rows = dayRows(state, employee, from, to);
+  let bankOpening = null,
+    bankClosing = null;
+  if (state.company.bankEnabled) {
+    const start = bankStartFor(state, employee);
+    const entries = bankEntriesOf(state, employee.id);
+    bankOpening = bankBalance(state, employee, shiftDate(from, -1)).balance;
+    let running = bankOpening;
+    for (const row of rows) {
+      if (!start || row.date < start) row.bank = null;
+      const day = entries.filter((e) => e.date === row.date);
+      row.bankAdjust = day.reduce((n, e) => n + e.minutes, 0) || null;
+      row.bankEntries = day.map((e) => ({
+        minutes: e.minutes,
+        kind: e.kind,
+        reason: e.reason,
+      }));
+      running += (row.bank || 0) + (row.bankAdjust || 0);
+      row.bankBalance = running;
+    }
+    bankClosing = running;
+  }
   return {
     employee,
     rows,
+    bankOpening,
+    bankClosing,
     company: state.company,
     from,
     to,
@@ -527,17 +665,49 @@ async function request(action, p = {}) {
     return { recoveryCode: code };
   }
   if (action === "login") {
-    const u = one("SELECT * FROM users WHERE name=?", p.name || "");
-    if (
-      !u ||
-      !crypto.timingSafeEqual(
-        Buffer.from(u.password, "hex"),
-        Buffer.from(hash(p.password || "", u.salt), "hex"),
-      )
-    )
-      throw Error("Usuário ou senha inválidos.");
+    const name = typeof p.name === "string" ? p.name : "";
+    const key = name.trim().toLocaleLowerCase("pt-BR").slice(0, 100);
+    const now = Date.now();
+    for (const [k, v] of loginFailures)
+      if (v.until < now && now - v.last > LOGIN_LOCK_MS) loginFailures.delete(k);
+    const tries = loginFailures.get(key);
+    if (tries?.until > now) {
+      const minutes = Math.ceil((tries.until - now) / 60000);
+      throw Error(
+        `Muitas tentativas de acesso. Tente novamente em ${minutes} minuto(s) ou use o código de recuperação.`,
+      );
+    }
+    const u = one("SELECT * FROM users WHERE name=?", name);
+    const valid = crypto.timingSafeEqual(
+      Buffer.from(u ? u.password : DUMMY_HASH, "hex"),
+      Buffer.from(
+        hash(typeof p.password === "string" ? p.password : "", u ? u.salt : DUMMY_SALT),
+        "hex",
+      ),
+    );
+    if (!u || !valid) {
+      if (loginFailures.size > 1000) loginFailures.clear();
+      const fails = (tries?.fails || 0) + 1;
+      const locked = fails >= LOGIN_LIMIT;
+      loginFailures.set(key, {
+        fails: locked ? 0 : fails,
+        until: locked ? now + LOGIN_LOCK_MS : 0,
+        last: now,
+      });
+      audit(locked ? "Login bloqueado por tentativas" : "Login recusado", {
+        name: name.slice(0, 100),
+        attempt: locked ? LOGIN_LIMIT : fails,
+      });
+      throw Error(
+        locked
+          ? "Muitas tentativas de acesso. Tente novamente em 15 minuto(s) ou use o código de recuperação."
+          : "Usuário ou senha inválidos.",
+      );
+    }
+    loginFailures.delete(key);
     session = {
       id: u.id,
+      credential: credentialOf(u.salt),
       name: u.name,
       role: u.role,
       employeeId: u.employeeId,
@@ -550,11 +720,16 @@ async function request(action, p = {}) {
   }
   if (!session) throw Error("Entre no sistema.");
   const currentUser = one(
-    "SELECT name,role,employeeId,departments,photo FROM users WHERE id=?",
+    "SELECT name,role,employeeId,departments,photo,salt FROM users WHERE id=?",
     session.id,
   );
-  if (!currentUser) throw Error("Entre no sistema.");
-  Object.assign(session, currentUser, {
+  if (!currentUser || credentialOf(currentUser.salt) !== session.credential) {
+    session = null;
+    preview = [];
+    throw Error("Sua sessão foi encerrada. Entre no sistema novamente.");
+  }
+  const { salt: _salt, ...profile } = currentUser;
+  Object.assign(session, profile, {
     departments: JSON.parse(currentUser.departments || "[]"),
   });
   if (action === "logout") {
@@ -622,7 +797,10 @@ async function request(action, p = {}) {
       ].includes(type)
     )
       throw Error("Cadastro inválido.");
-    requireRole("Administrador", ...(type === "employee" ? ["RH/Gestor"] : []));
+    requireRole(
+      "Administrador",
+      ...(type === "employee" || type === "assignment" ? ["RH/Gestor"] : []),
+    );
     if (type === "employee") {
       if (data.id) allowedEmployee(data.id);
       if (!data.name || !data.clockId)
@@ -738,6 +916,10 @@ async function request(action, p = {}) {
       if (selectedSchedule.kind === "Cíclica" && !validDate(data.cycleStart))
         throw Error("Informe a data de início do ciclo para este funcionário.");
       allowedEmployee(data.employeeId);
+      if (data.id) {
+        const old = entity("assignment").find((a) => a.id === data.id);
+        if (old) allowedEmployee(old.employeeId);
+      }
       if (!data.effective || !data.scheduleId)
         throw Error("Informe a data de vigência e a jornada.");
       if (closed(data.effective)) throw Error("Competência fechada.");
@@ -767,6 +949,12 @@ async function request(action, p = {}) {
           "Reabra os períodos fechados antes de alterar datas contratuais.",
         );
     }
+    if (
+      type === "company" &&
+      data.bankStart &&
+      !/^\d{4}-\d{2}-\d{2}$/.test(data.bankStart)
+    )
+      throw Error("Data de início do banco de horas inválida.");
     if (type === "schedule") validateSchedule(data);
     if (type === "reason") validateReason(data);
     if (type === "employee" && !data.id && data.scheduleId) {
@@ -812,6 +1000,80 @@ async function request(action, p = {}) {
         cycleStart: data.cycleStart,
       });
     return id;
+  }
+  if (action === "bankSummary") {
+    const state = dataSnapshot();
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(p.date || "")
+      ? p.date
+      : new Date().toLocaleDateString("en-CA");
+    if (!state.company.bankEnabled) return { enabled: false, date, rows: [] };
+    return {
+      enabled: true,
+      date,
+      rows: state.employees.map((e) => {
+        const { balance, pending, start } = bankBalance(state, e, date);
+        const entries = bankEntriesOf(state, e.id).filter((b) => b.date <= date);
+        return {
+          employeeId: e.id,
+          balance,
+          pending,
+          start,
+          lastEntry: entries[0] || null,
+        };
+      }),
+    };
+  }
+  if (action === "bankEntry") {
+    requireRole("Administrador", "RH/Gestor");
+    allowedEmployee(p.employeeId);
+    const state = dataSnapshot();
+    if (!state.company.bankEnabled)
+      throw Error("Habilite o banco de horas em Configurações.");
+    const employee = state.employees.find((e) => e.id === p.employeeId);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(p.date || ""))
+      throw Error("Informe a data do lançamento.");
+    if (closed(p.date)) throw Error("Competência fechada.");
+    if (!["credit", "debit", "reset"].includes(p.kind))
+      throw Error("Tipo de lançamento inválido.");
+    const reason = String(p.reason || "").trim();
+    if (!reason) throw Error("Informe o motivo do lançamento.");
+    let minutes;
+    if (p.kind === "reset") {
+      minutes = -bankBalance(state, employee, p.date).balance;
+      if (!minutes) throw Error("O saldo já está zerado nessa data.");
+    } else {
+      const value = Number(p.minutes);
+      if (!Number.isInteger(value) || value <= 0 || value > 100000)
+        throw Error("Informe a quantidade de horas.");
+      minutes = p.kind === "debit" ? -value : value;
+    }
+    return save("bankEntry", {
+      employeeId: employee.id,
+      date: p.date,
+      kind: p.kind,
+      minutes,
+      reason,
+      notes: String(p.notes || "").trim(),
+      actor: session.name,
+      at: new Date().toISOString(),
+    });
+  }
+  if (action === "cancelBankEntry") {
+    requireRole("Administrador", "RH/Gestor");
+    const entry = entity("bankEntry").find((b) => b.id === p.id);
+    if (!entry || entry.canceled) throw Error("Lançamento não encontrado.");
+    allowedEmployee(entry.employeeId);
+    if (closed(entry.date)) throw Error("Competência fechada.");
+    if (!String(p.reason || "").trim())
+      throw Error("Informe o motivo do cancelamento.");
+    save("bankEntry", {
+      ...entry,
+      canceled: true,
+      cancelReason: String(p.reason).trim(),
+      canceledBy: session.name,
+      canceledAt: new Date().toISOString(),
+    });
+    return true;
   }
   if (action === "remove") {
     requireRole("Administrador");
@@ -1077,6 +1339,7 @@ async function request(action, p = {}) {
     );
     if (id === session.id)
       Object.assign(session, {
+        credential: credentialOf(salt),
         name,
         role: p.role,
         employeeId: p.employeeId || null,
@@ -1206,31 +1469,28 @@ async function request(action, p = {}) {
       .filter((e) => !p.department || e.department === p.department)
       .map((e) => report({ ...p, employeeId: e.id }));
     if (!reports.length) throw Error("Nenhum funcionário no filtro.");
-    const out = await showDialog("showSaveDialog", {
-      defaultPath: "cartoes-ponto.pdf",
-      filters: [{ name: "PDF", extensions: ["pdf"] }],
-    });
-    if (out.canceled) return false;
+    return fileDownload(
+      "cartoes-ponto.pdf",
+      PDF,
+      await htmlToPdf(reportsHTML(reports)),
+    );
+  }
+  if (action === "bankDocument") return { html: bankDocument(p).html };
+  if (action === "bankPrint") {
+    const { html } = bankDocument(p);
     const w = new BrowserWindow({
       show: false,
       webPreferences: { sandbox: true },
     });
-    try {
-      await w.loadURL(
-        "data:text/html;charset=utf-8," +
-          encodeURIComponent(reportsHTML(reports)),
-      );
-      fs.writeFileSync(
-        out.filePath,
-        await w.webContents.printToPDF({
-          pageSize: "A4",
-          printBackground: true,
-        }),
-      );
-    } finally {
-      w.destroy();
-    }
+    await w.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(html));
+    w.webContents.print({ silent: false, printBackground: true }, () =>
+      w.destroy(),
+    );
     return true;
+  }
+  if (action === "bankPdf") {
+    const { html, file } = bankDocument(p);
+    return fileDownload(file, PDF, await htmlToPdf(html));
   }
   if (action === "print") {
     let html;
@@ -1254,39 +1514,14 @@ async function request(action, p = {}) {
   }
   if (action === "pdf") {
     const content = report(p);
-    const out = await showDialog("showSaveDialog", {
-      defaultPath: "cartao-ponto.pdf",
-      filters: [{ name: "PDF", extensions: ["pdf"] }],
-    });
-    if (out.canceled) return false;
-    const html = reportHTML(content);
-    const w = new BrowserWindow({
-      show: false,
-      webPreferences: { sandbox: true },
-    });
-    try {
-      await w.loadURL(
-        "data:text/html;charset=utf-8," + encodeURIComponent(html),
-      );
-      fs.writeFileSync(
-        out.filePath,
-        await w.webContents.printToPDF({
-          pageSize: "A4",
-          printBackground: true,
-        }),
-      );
-    } finally {
-      w.destroy();
-    }
-    return true;
+    return fileDownload(
+      `cartao-ponto-${content.from}-a-${content.to}.pdf`,
+      PDF,
+      await htmlToPdf(reportHTML(content)),
+    );
   }
   if (action === "excel") {
     const content = report(p);
-    const out = await showDialog("showSaveDialog", {
-      defaultPath: "cartao-ponto.xlsx",
-      filters: [{ name: "Excel", extensions: ["xlsx"] }],
-    });
-    if (out.canceled) return false;
     const ExcelJS = require("exceljs");
     const book = new ExcelJS.Workbook();
     const sheet = book.addWorksheet("Cartão");
@@ -1332,8 +1567,11 @@ async function request(action, p = {}) {
       ]);
     sheet.columns.forEach((c) => (c.width = 22));
     sheet.getRow(2).font = { bold: true };
-    await book.xlsx.writeFile(out.filePath);
-    return true;
+    return fileDownload(
+      `cartao-ponto-${content.from}-a-${content.to}.xlsx`,
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      await book.xlsx.writeBuffer(),
+    );
   }
   throw Error("Operação desconhecida.");
 }

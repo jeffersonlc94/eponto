@@ -134,10 +134,10 @@ export function ApuracaoTable({
             <tr>
               <th className="fixed-day">Dia</th>
               <th>Situação</th>
-              <th className="planned-column">Previsto</th>
+              <th className="planned-column">Jornada</th>
               {Array.from({ length: slots }, (_, i) => (
                 <th key={i}>
-                  {i % 2 ? "Saí." : "Ent."} {Math.floor(i / 2) + 1}
+                  {i % 2 ? "Saída" : "Entrada"} {Math.floor(i / 2) + 1}
                 </th>
               ))}
               {visible.map((c) => (

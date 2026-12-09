@@ -226,7 +226,7 @@ export function ApuracaoWorkspace({
     window.addEventListener("keydown", keys);
     return () => window.removeEventListener("keydown", keys);
   });
-  const bankEnabled = report.rows.some((r: any) => r.bank != null);
+  const bankEnabled = report.bankClosing != null;
   const shownGroups = { ...groups, banco: groups.banco && bankEnabled };
   const counts: any = Object.fromEntries(
     Object.keys(filters).map((key) => [
@@ -287,7 +287,7 @@ export function ApuracaoWorkspace({
           <span className="ap-scope-filters">
             {scope.map(([label, value]) => (
               <span key={label} className={value ? "is-set" : ""}>
-                {label} ({value || "Todos"})
+                {label}: {value || (label === "Jornada" ? "todas" : "todos")}
               </span>
             ))}
           </span>
@@ -302,8 +302,8 @@ export function ApuracaoWorkspace({
               remember("format", e.target.value);
             }}
           >
-            <option value="hhmm">HH:MM</option>
-            <option value="decimal">Decimal</option>
+            <option value="hhmm">Horas (00:00)</option>
+            <option value="decimal">Horas decimais</option>
           </select>
         </label>
       </div>
@@ -342,7 +342,7 @@ export function ApuracaoWorkspace({
         <details className="ap-menu ap-columns">
           <summary>
             <Columns3 size={15} />
-            Colunas
+            Exibir
             <ChevronDown size={13} />
           </summary>
           <div>
@@ -410,11 +410,18 @@ export function ApuracaoWorkspace({
           ["Extras", fmt(total("extra")), total("extra") ? "is-positive" : ""],
           ["Abono", fmt(total("abono")), ""],
           ...(bankEnabled
-            ? [[
-                "Banco no período",
-                fmt(total("bank")),
-                total("bank") < 0 ? "is-negative" : total("bank") ? "is-positive" : "",
-              ]]
+            ? [
+                [
+                  "Saldo anterior",
+                  fmt(report.bankOpening),
+                  report.bankOpening < 0 ? "is-negative" : report.bankOpening ? "is-positive" : "",
+                ],
+                [
+                  "Saldo do banco",
+                  fmt(report.bankClosing),
+                  report.bankClosing < 0 ? "is-negative" : report.bankClosing ? "is-positive" : "",
+                ],
+              ]
             : []),
         ].map(([label, value, tone]) => (
           <div key={label} className={tone}>
@@ -507,7 +514,7 @@ export function ApuracaoWorkspace({
       <footer className="ap-desk-footer">
         <span className="ap-legend">
           <i className="lg-adjusted" /> Incluída em revisão (I)
-          <i className="lg-missing" /> Batida faltante
+          <i className="lg-missing" /> Batida faltante (--:--)
           <i className="lg-late" /> Sequência a conferir
           <i className="lg-holiday" /> Feriado
           <b className="lg-text">Vermelho</b> fora do previsto (+10 min)

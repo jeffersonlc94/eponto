@@ -29,6 +29,7 @@ const plannedLabel = (row) =>
       : row.rest
         ? "Folga"
         : "Sem jornada";
+const brandHeader = (c) => `<header class="document-header"><div class="company-brand">${c.logo?.startsWith("data:image/") ? `<img src="${esc(c.logo)}" alt="Logotipo da empresa">` : ""}<div><strong>${esc(c.tradeName || c.name || "Empresa não configurada")}</strong><span>CNPJ ${esc(c.cnpj || "não informado")} · IE ${esc(c.stateRegistration || "não informada")}</span>${c.tradeName && c.name ? `<span>${esc(c.name)}</span>` : ""}</div></div><div class="eponto-brand"><b>ePonto<span>RELATÓRIOS</span></b><i>e</i></div></header>`;
 function detail(label, value) {
   return `<div><dt>${label}</dt><dd>${esc(value ?? "—") || "—"}</dd></div>`;
 }
@@ -62,7 +63,7 @@ function sheet(report, rows, index, total) {
           : "—";
   const absence = report.rows.filter((r) => r.absence && !r.future).length;
   return `<section class="sheet">
-    <header class="document-header"><div class="company-brand">${c.logo?.startsWith("data:image/") ? `<img src="${esc(c.logo)}" alt="Logotipo da empresa">` : ""}<div><strong>${esc(c.tradeName || c.name || "Empresa não configurada")}</strong><span>CNPJ ${esc(c.cnpj || "não informado")} · IE ${esc(c.stateRegistration || "não informada")}</span>${c.tradeName && c.name ? `<span>${esc(c.name)}</span>` : ""}</div></div><div class="eponto-brand"><b>ePonto<span>RELATÓRIOS</span></b><i>e</i></div></header>
+    ${brandHeader(c)}
     <div class="document-title"><div><span class="eyebrow">ACOMPANHAMENTO DE JORNADA</span><h1>Jornada em detalhe</h1><p>Cartão de ponto · ${date(report.from)} a ${date(report.to)}</p></div><div class="page-meta"><span>DIAS NO PERÍODO</span><b>${report.rows.length}</b><small>Emitido em ${new Date().toLocaleString("pt-BR")}</small></div></div>
     <section class="employee-profile"><div class="employee-name"><span>COLABORADOR</span><h2>${esc(e.name || "Funcionário")}</h2><p>${esc(e.job || "Cargo não informado")} <i>·</i> ${esc(e.department || "Departamento não informado")}</p></div><dl>${detail("Matrícula", e.registration)}${detail("Admissão", date(e.admission))}${detail("CPF", e.cpf)}${detail("PIS", e.pis)}${detail("CTPS", e.ctps)}</dl></section>
     <section class="period-summary">${[
@@ -164,4 +165,10 @@ function reportsHTML(reports) {
   }
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'"><title>Cartão de ponto - ePonto</title><style>${style}</style></head><body>${sections.join("")}</body></html>`;
 }
-module.exports = { reportHTML: (report) => reportsHTML([report]), reportsHTML };
+module.exports = {
+  reportHTML: (report) => reportsHTML([report]),
+  reportsHTML,
+  brandHeader,
+  esc,
+  style,
+};

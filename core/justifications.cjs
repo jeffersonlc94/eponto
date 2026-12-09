@@ -97,7 +97,6 @@ function applyJustifications(
       end = Infinity;
     if (leave.mode === "interval") {
       [start, end] = ordered([leave.startTime, leave.endTime]);
-      // A morning interval can belong to the second civil day of a night shift.
       if (
         planned.size &&
         Math.max(...planned) >= 1440 &&

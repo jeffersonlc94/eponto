@@ -1,12 +1,13 @@
 import React, { useState } from "react";
 import { FileText, Printer, Download, X } from "lucide-react";
+import { printDocument } from "./download";
 export function ReportViewer({
   html,
   onClose,
-  onPrint,
   onPdf,
   busy,
   all,
+  title = "Visualizar cartão de ponto",
 }: any) {
   const [zoom, setZoom] = useState("100");
   return (
@@ -15,7 +16,7 @@ export function ReportViewer({
         className="report-viewer"
         role="dialog"
         aria-modal="true"
-        aria-label="Visualizar cartão de ponto"
+        aria-label={title}
       >
         <div className="viewer-toolbar">
           <div className="viewer-title">
@@ -24,7 +25,7 @@ export function ReportViewer({
             </span>
             <div>
               <span className="viewer-eyebrow">EPONTO / RELATÓRIOS</span>
-              <h2>Visualizar cartão de ponto</h2>
+              <h2>{title}</h2>
               <small>Confira o relatório antes de imprimir ou salvar.</small>
             </div>
           </div>
@@ -43,7 +44,7 @@ export function ReportViewer({
               <Download size={16} /> Salvar PDF
             </button>
             {
-              <button onClick={onPrint} disabled={busy}>
+              <button onClick={() => printDocument(html)} disabled={busy}>
                 <Printer size={16} /> Imprimir
               </button>
             }
@@ -53,7 +54,7 @@ export function ReportViewer({
           </div>
         </div>
         <iframe
-          title="Pré-visualização do cartão de ponto"
+          title={`Pré-visualização: ${title}`}
           sandbox=""
           srcDoc={html.replace(
             "</head>",

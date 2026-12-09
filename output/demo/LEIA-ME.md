@@ -11,9 +11,9 @@ Período: **01/10/2026 a 24/10/2026**. Foram cadastrados seis funcionários, tr�
 | João Pereira [DEMO] | 12×36 | Trabalha nos dias ímpares, folga nos pares e falta em 13/10 |
 | Pedro Santos [DEMO] | 12×36 | Trabalha nos dias pares, folga nos ímpares, atraso em 10/10 e extra em 20/10 |
 
-Em **Apuração de ponto**, selecione um funcionário e o período acima e clique em **Apurar período**. Use **Visualizar / imprimir** para conferir o cartão. Em **Relatórios**, selecione o mesmo período para gerar vários cartões.
+Em **Apuração de ponto**, escolha o período acima, marque os funcionários e clique em **Abrir apuração**. No menu **Exportar**, use **Visualizar / imprimir** para conferir o cartão. Em **Relatórios**, selecione o mesmo período para gerar vários cartões.
 
-As marcações incompletas e próximas são intencionais. Use **Revisar** para testar o tratamento das pendências. As marcações originais ficam preservadas.
+As marcações incompletas e próximas são intencionais. Clique num horário da apuração ou use **Próxima pendência** para testar o tratamento das pendências. As marcações originais ficam preservadas.
 
 O TXT desta pasta já foi importado na base do aplicativo; reimportá-lo permite testar a deduplicação. Os dados não fecham competências nem alteram configurações da empresa. Feriados existentes e regras de banco de horas da empresa continuam sendo respeitados.
 

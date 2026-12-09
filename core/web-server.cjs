@@ -66,15 +66,23 @@ function createWebServer({ root, execute, port = 17860, devOrigin }) {
           return json(400, { ok: false, error: "Solicitação inválida." });
         const now = Date.now();
         for (const [key, value] of sessions)
-          if (now - value.at > 12 * 3600000) sessions.delete(key);
+          if (now - value.at > (value.session ? 12 * 3600000 : 30 * 60000))
+            sessions.delete(key);
         let token = (req.headers.cookie || "")
           .split(";")
           .map((p) => p.trim())
           .find((p) => p.startsWith("eponto_session="))
           ?.slice(15);
         if (!sessions.has(token)) {
-          if (sessions.size >= 128)
-            return json(503, { ok: false, error: "Muitas sessões abertas." });
+          if (sessions.size >= 128) {
+            let oldest = null;
+            for (const [key, value] of sessions)
+              if (!value.session && (!oldest || value.at < sessions.get(oldest).at))
+                oldest = key;
+            if (!oldest)
+              return json(503, { ok: false, error: "Muitas sessões abertas." });
+            sessions.delete(oldest);
+          }
           token = crypto.randomBytes(32).toString("hex");
           sessions.set(token, { session: null, preview: [], at: now });
           res.setHeader(

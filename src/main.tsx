@@ -51,6 +51,8 @@ import { SchedulesPage } from "./Schedules";
 import { EmployeeForm } from "./EmployeeForm";
 import { CatalogsPage } from "./Catalogs";
 import { PunchesPage } from "./Punches";
+import { BankPage } from "./Bank";
+import { isFileDownload, saveDownload } from "./download";
 import { ApuracaoTable } from "./ApuracaoTable";
 import { ReportViewer } from "./ReportViewer";
 import { Justifications } from "./Justifications";
@@ -120,7 +122,17 @@ function App() {
   const [apurationFiltering, setApurationFiltering] = useState(true);
   async function call(a: string, d?: any) {
     const r = await window.api.call(a, d);
-    if (!r.ok) throw Error(r.error);
+    if (!r.ok) {
+      if (/sessão foi encerrada|^Entre no sistema/.test(r.error || "")) {
+        setAuth(null);
+        setState(null);
+      }
+      throw Error(r.error);
+    }
+    if (isFileDownload(r.data)) {
+      saveDownload(r.data);
+      return true;
+    }
     return r.data;
   }
   async function load() {
@@ -783,6 +795,7 @@ function App() {
                     { value: "false", label: "Não, somente extras" },
                   ],
                 )}
+                {field("Início do banco de horas", "bankStart", "date")}
               </fieldset>
               {field("Backup automático diário", "autoBackup", "text", false, [
                 { value: "true", label: "Ativado" },
@@ -1675,13 +1688,13 @@ function App() {
                                 to: report.to,
                               }),
                             type === "excel"
-                              ? "Arquivo Excel exportado."
-                              : "PDF exportado.",
+                              ? "Download da planilha Excel iniciado."
+                              : "Download do PDF iniciado.",
                           )
                     }
                   />
                 )}
-              {["Relatórios", "Banco de horas"].includes(
+              {["Relatórios"].includes(
                 page,
               ) && (
                 <section className="panel">
@@ -1711,19 +1724,12 @@ function App() {
                         onClick={() =>
                           act(
                             () => openViewer(true),
-                            "PDF de funcionários exportado.",
+                            "",
                           )
                         }
                       >
                         Visualizar cartões de todos
                       </button>
-                    </div>
-                  )}
-                  {page === "Banco de horas" && (
-                    <div className="banner">
-                      {state.company.bankEnabled
-                        ? `Banco habilitado. Regra: ${state.company.compensateDelays ? "saldo bruto com compensação expressamente habilitada" : "crédito de extras sem compensação de atrasos"}.`
-                        : "Banco de horas desabilitado. Configure a regra na tela da empresa para calcular créditos."}
                     </div>
                   )}
                   {report ? (
@@ -1753,7 +1759,7 @@ function App() {
                                     from: report.from,
                                     to: report.to,
                                   }),
-                                "Arquivo Excel exportado.",
+                                "Download da planilha Excel iniciado.",
                               )
                             }
                           >
@@ -1768,7 +1774,7 @@ function App() {
                                     from: report.from,
                                     to: report.to,
                                   }),
-                                "PDF exportado.",
+                                "Download do PDF iniciado.",
                               )
                             }
                           >
@@ -1777,30 +1783,29 @@ function App() {
                         </div>
                       </div>
                       {reportTable}
-                      {page === "Banco de horas" &&
-                        state.company.bankEnabled && (
-                          <div className="totals">
-                            <div>
-                              <span>Crédito do período</span>
-                              <b>
-                                {report.rows.some((r: any) => r.pending)
-                                  ? "Pendente"
-                                  : fmt(
-                                      report.rows.reduce(
-                                        (n: number, r: any) =>
-                                          n + (r.bank || 0),
-                                        0,
-                                      ),
-                                    )}
-                              </b>
-                            </div>
-                          </div>
-                        )}
                     </>
                   ) : (
                     <Empty text="Selecione um funcionário e clique em Apurar período para conferir seu cartão." />
                   )}
                 </section>
+              )}
+              {page === "Banco de horas" && (
+                <BankPage
+                  state={state}
+                  employees={employees}
+                  canManage={canManage}
+                  busy={busy}
+                  error={error}
+                  call={call}
+                  act={act}
+                  admin={admin}
+                  onPrint={(params: any, title: string) =>
+                    act(async () => {
+                      const data = await call("bankDocument", params);
+                      setViewer({ ...data, params, bank: true, title });
+                    }, "")
+                  }
+                />
               )}
               {page === "Usuários" && (
                 <section className="panel">
@@ -2052,12 +2057,16 @@ function App() {
           html={viewer.html}
           busy={busy}
           all={viewer.all}
+          title={viewer.title}
           onClose={() => setViewer(null)}
-          onPrint={() => act(() => call("print", viewer.params), "")}
           onPdf={() =>
             act(
-              () => call(viewer.all ? "pdfAll" : "pdf", viewer.params),
-              "PDF salvo.",
+              () =>
+                call(
+                  viewer.bank ? "bankPdf" : viewer.all ? "pdfAll" : "pdf",
+                  viewer.params,
+                ),
+              "Download do PDF iniciado.",
             )
           }
         />

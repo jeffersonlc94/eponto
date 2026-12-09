@@ -441,9 +441,9 @@ app
       assert.ok(
         (await call(a, "reportPreview", params)).html.includes("Aurora"),
       );
-      assert.equal(await call(a, "pdf", params), true);
+      const pdf = await call(a, "pdf", params);
       assert.equal(
-        fs.readFileSync(path.join(dir, "cartao.pdf")).subarray(0, 4).toString(),
+        Buffer.from(pdf.base64, "base64").subarray(0, 4).toString(),
         "%PDF",
       );
       await a.webContents.executeJavaScript(

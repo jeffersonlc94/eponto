@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { FileCheck2, ExternalLink, LogOut, TriangleAlert } from "lucide-react";
 import { formatCPF, isValidCPF } from "../core/cpf.mjs";
+import { Support } from "./Support";
 async function readTerms() {
   const result = await window.api.call("terms");
   if (!result.ok) throw Error(result.error);
@@ -234,6 +235,7 @@ export function About() {
           </strong>
         </div>
       </section>
+      <Support />
       <section className="panel">
         <h2>Termos de uso e registro do aceite</h2>
         {error && <p className="error">{error}</p>}

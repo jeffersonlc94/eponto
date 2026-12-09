@@ -1,4 +1,3 @@
-/* Identidade visual do ePonto. Preserva os estilos de impressão dos relatórios. */
 .apuration-filter {
   max-width: 1000px;
   margin: 0 auto;
@@ -1560,7 +1559,6 @@ td {
     grid-template-columns: 1fr;
   }
 }
-/* Rolagem sem barra visível na página e no menu lateral. */
 html,
 .app-sidebar nav {
   scrollbar-width: none;
@@ -1593,4 +1591,44 @@ body::-webkit-scrollbar,
   margin: 0;
   font-size: 12px;
   color: var(--muted);
+}
+.support {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+}
+.support > img {
+  width: 180px;
+  height: 180px;
+  flex-shrink: 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #fff;
+}
+.support h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 8px;
+}
+.support h2 svg {
+  color: var(--primary);
+}
+.support p {
+  max-width: 640px;
+  margin: 0 0 14px;
+  color: var(--muted);
+}
+.support small {
+  display: block;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+@media (max-width: 700px) {
+  .support {
+    flex-direction: column;
+    align-items: flex-start;
+  }
 }

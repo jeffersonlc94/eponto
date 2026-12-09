@@ -28,7 +28,6 @@ const br = (date: string) => date.split("-").reverse().join("/");
 const weekday = (date: string) =>
   new Date(date + "T12:00:00").toLocaleDateString("pt-BR", { weekday: "long" });
 
-/** Domingo de Páscoa (algoritmo de Meeus/Jones/Butcher). */
 function easter(year: number) {
   const a = year % 19,
     b = Math.floor(year / 100),
@@ -62,7 +61,6 @@ export function nationalHolidays(year: number) {
     [`${year}-12-25`, "Natal", true],
   ].sort((a: any, b: any) => a[0].localeCompare(b[0])) as [string, string, boolean][];
 }
-/** Feriado que cai na data, inclusive os que se repetem todo ano. */
 const holidayOn = (items: any[], date: string) =>
   items.find(
     (h) =>

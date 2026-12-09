@@ -1,4 +1,3 @@
-/* Jornadas e escalas: lista e editor. */
 .sch,
 .sch-list {
   --sch-work: var(--primary);
@@ -13,7 +12,6 @@
   --sch-info: #7cb4f5;
 }
 
-/* Lista */
 .sch-list.panel {
   padding: 0;
   overflow: hidden;
@@ -240,7 +238,6 @@
   text-align: center;
 }
 
-/* Editor */
 .sch-inline {
   padding: 0;
   background: transparent;
@@ -378,7 +375,6 @@
   color: var(--muted);
 }
 
-/* Identificação */
 .sch .sch-identity {
   display: grid;
   grid-template-columns: minmax(0, 1.4fr) auto minmax(0, 1fr);
@@ -475,7 +471,6 @@
   font-size: 14px;
 }
 
-/* Tabela de horários */
 .sch-card-title {
   display: flex;
   align-items: center;
@@ -679,7 +674,6 @@
   color: var(--primary);
 }
 
-/* Lateral */
 .sch-label {
   font-size: 11px;
   font-weight: 600;
@@ -1014,7 +1008,6 @@
   }
 }
 
-/* Abas do editor */
 .sch-tabs-bar {
   display: flex;
   gap: 4px;
@@ -1138,4 +1131,20 @@
 }
 .sch .sch-dsr-rule {
   flex-direction: row;
+}
+.sch .sch-days thead th.sch-period-head {
+  height: 26px;
+  padding-bottom: 0;
+  border-bottom: 0;
+  color: var(--heading);
+  font-size: 11px;
+  letter-spacing: 0.2px;
+}
+.sch .sch-days thead tr.sch-sub-head th {
+  height: 24px;
+  padding-top: 0;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
 }

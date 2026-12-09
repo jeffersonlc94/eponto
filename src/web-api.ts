@@ -1,5 +1,3 @@
-// Electron's preload supplies this bridge for the legacy desktop smoke test.
-// Browsers use the same authenticated service through the loopback HTTP API.
 if (!window.api) {
   window.api = {
     async call(action: string, data: any = {}) {

@@ -2,7 +2,6 @@ import React, { useEffect, useRef } from "react";
 import { CircleHelp, TriangleAlert } from "lucide-react";
 import "./employees.css";
 
-/** Pergunta antes de uma ação; Esc ou clique fora cancelam. */
 export function ConfirmDialog({
   title,
   message,

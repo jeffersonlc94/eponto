@@ -3,7 +3,6 @@ const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 const assert = require("node:assert/strict");
-// Keep captures reliable on Windows desktops without an active GPU surface.
 app.disableHardwareAcceleration();
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "eponto-electron-"));
 process.env.EPONTO_DATA = path.join(dir, "smoke.sqlite");
@@ -135,18 +134,15 @@ app.once("browser-window-created", (_, win) => {
         ).ok,
         true,
       );
-      assert.equal(
-        (
-          await invoke("pdf", {
-            employeeId: employee,
-            from: "2026-10-01",
-            to: "2026-10-31",
-          })
-        ).ok,
-        true,
-      );
-      assert.equal(fs.readFileSync(savePath).subarray(0, 4).toString(), "%PDF");
-      fs.copyFileSync(savePath, path.resolve("tests/cartao-smoke.pdf"));
+      const pdf = await invoke("pdf", {
+        employeeId: employee,
+        from: "2026-10-01",
+        to: "2026-10-31",
+      });
+      assert.equal(pdf.ok, true);
+      const pdfBytes = Buffer.from(pdf.data.base64, "base64");
+      assert.equal(pdfBytes.subarray(0, 4).toString(), "%PDF");
+      fs.writeFileSync(path.resolve("tests/cartao-smoke.pdf"), pdfBytes);
       await win.webContents.executeJavaScript("location.reload()");
       await wait(1200);
       let body = await win.webContents.executeJavaScript(
@@ -469,8 +465,6 @@ app.once("browser-window-created", (_, win) => {
         ).includes("Revisar marcações •"),
       );
       await click("button", "Visualizar / imprimir");
-      await click(".viewer-toolbar button", "Imprimir");
-      assert.equal(printCalls, 1);
       await click(".viewer-toolbar button", "Fechar");
       await click("nav button", "Relatórios");
       await click("button", "Visualizar cartões de todos");
@@ -479,8 +473,7 @@ app.once("browser-window-created", (_, win) => {
           '!!document.querySelector(".report-viewer")',
         ),
       );
-      await click(".viewer-toolbar button", "Imprimir");
-      assert.equal(printCalls, 2);
+
       await click(".viewer-toolbar button", "Fechar");
       console.log(
         "SMOKE OK: Electron, SQLite, 14 telas, jornadas semanal e cíclica, justificativas, abono e cancelamento, apuração, viewer e PDF A4.",

@@ -15,7 +15,6 @@ const dayShort = ["D", "S", "T", "Q", "Q", "S", "S"];
 const dayNames = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
 const today = () => new Date().toLocaleDateString("sv-SE");
 
-/** Linhas do horário em formato único, inclusive para versões antigas. */
 const scheduleRows = (s: any) =>
   s.kind === "Cíclica"
     ? s.cycle || []

@@ -1,112 +1,227 @@
-# ePonto — aplicação local no navegador
+> [!WARNING]
+> **Projeto em desenvolvimento (Alpha).** O ePonto já funciona de ponta a ponta, mas ainda recebe mudanças frequentes. Faça backup antes de atualizar e confira os relatórios antes de usá-los em decisões da empresa.
 
-Aplicação local para importar arquivos Duravell, preservar marcações originais, revisar jornadas e emitir cartões de ponto gerenciais. Electron + React/TypeScript + Vite, SQLite nativo, Recharts e ExcelJS. Não há servidor externo nem armazenamento de negócio em localStorage.
+[![Bugs e PRs: leia antes de abrir](https://img.shields.io/badge/Bugs%20e%20PRs-leia%20antes%20de%20abrir-e11d48?style=for-the-badge)](#bugs-e-prs)
 
-Projeto independente e gratuito, sem vínculo com a Duravell ou outra empresa de ponto e sem homologação declarada pelo Ministério do Trabalho. Uso auxiliar e gerencial, sem garantia ou suporte. Código aberto sob [licença MIT](LICENSE.md), permitindo uso, modificação, distribuição e comercialização, com preservação da licença e dos avisos de autoria.
+<p align="center">
+  <img src="public/brand/eponto-logo.svg" alt="ePonto" width="280">
+</p>
 
-No primeiro acesso de cada conta, os termos exigem nome, CPF válido e concordância explícita antes de liberar os dados. O aceite registra localmente conta, nome informado, CPF, data, versão, texto e hash de integridade; não é assinatura digital qualificada. A validação confere os dígitos do CPF, sem confirmar identidade nem consultar cadastros externos. O CPF fica neste computador e aparece mascarado na consulta do aceite. Nova versão dos termos exige novo aceite. Em **Sobre**, consulte o texto e o aceite e abra os links de **Reportar problema** e **Sugestão de melhorias** para as Issues do GitHub. Esses links não enviam dados automaticamente e dependem das permissões do repositório.
+# ePonto
 
-## Executar no Windows
+**Gestão de jornada e apuração de ponto, gratuita, local e de código aberto.**
 
-Requisito de desenvolvimento: Node.js 24 ou superior e npm.
+O ePonto importa as marcações dos relógios de ponto Duravell, preserva os registros originais e ajuda o RH a conferir cada dia: faltas, atrasos, horas extras, abonos, escalas e banco de horas. Tudo roda no próprio computador da empresa, pelo navegador, sem servidor externo e sem mensalidade.
+
+[![Status Alpha](https://img.shields.io/badge/status-alpha-f59e0b?style=flat-square)](#atualizações)
+[![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-16a34a?style=flat-square)](LICENSE.md)
+[![Node 24+](https://img.shields.io/badge/Node-24%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org)
+[![React 19](https://img.shields.io/badge/React-19-61dafb?style=flat-square&logo=react&logoColor=black)](https://react.dev)
+[![Electron](https://img.shields.io/badge/Electron-local-47848f?style=flat-square&logo=electron&logoColor=white)](https://www.electronjs.org)
+[![SQLite](https://img.shields.io/badge/SQLite-local-003b57?style=flat-square&logo=sqlite&logoColor=white)](https://www.sqlite.org)
+[![Apoie com Pix](https://img.shields.io/badge/apoie-Pix-32bcad?style=flat-square&logo=pix&logoColor=white)](#-me-paga-um-café)
+
+[![Como instalar](https://img.shields.io/badge/Como%20instalar-passo%20a%20passo-16a34a?style=for-the-badge)](#instalação-rápida)
+[![Guia de uso](https://img.shields.io/badge/Guia%20de%20uso-regras%20e%20telas-0f766e?style=for-the-badge)](docs/GUIA-DE-USO.md)
+
+<p align="center">
+  <img src="docs/telas/02-apuracao.png" alt="Apuração de ponto do ePonto" width="900">
+</p>
+
+## ☕ Me paga um café?
+
+O ePonto é gratuito e mantido por uma pessoa. Se ele ajuda na sua empresa, um Pix de qualquer valor ajuda a manter o desenvolvimento.
+
+<p>
+  <img src="docs/apoie/pix-qrcode.svg" alt="QR Code Pix" width="200">
+</p>
+
+**Pix Copia e Cola:**
+
+```text
+00020126580014BR.GOV.BCB.PIX01367ddb9bca-7c41-4f94-9049-fcd7563b65ca5204000053039865802BR5921Jefferson Leite Costa6009SAO PAULO62140510LQa2JrsxPL6304DE32
+```
+
+A mesma opção fica no sistema, na tela **Sobre**. A doação é voluntária e não muda nada no uso.
+
+## Instalação rápida
+
+**Windows (PowerShell):**
+
+```powershell
+git clone https://github.com/jeffersonlc94/eponto.git
+cd eponto
+npm install
+npm run dev
+```
+
+O ePonto abre no navegador em `http://127.0.0.1:5173`. No primeiro acesso, crie o administrador e guarde o código de recuperação exibido.
+
+## Atualizações
+
+- **09/12/2026 · Alpha pública.** Repositório reorganizado, prints das telas, apoio via Pix na tela Sobre e impressão e PDF direto pelo navegador.
+- **08/12/2026 · Banco de horas.** Saldo acumulado por funcionário, lançamentos (acrescentar, diminuir, zerar), extrato, lista de saldos para imprimir e reforços de segurança no login.
+- **30/11/2026 · Nova apuração e cadastros.** Grade com uma linha por dia, revisão de batidas sem sair da tela, cadastros gerais (departamentos, setores, cargos, feriados que repetem todo ano), foto e desligamento do funcionário, virada noturna e DSR nas jornadas.
+- **25/10/2026 · Escalas e termos.** Escalas cíclicas, motivos de ajuste, termos de uso e fotos de usuários.
+- **21/10/2026 · Primeira versão.** Importação Duravell, apuração local e cartão de ponto.
+
+## Sobre
+
+O ePonto nasceu para tirar a conferência de ponto das planilhas. Ele lê o arquivo TXT exportado pelo relógio, organiza as batidas por funcionário e por dia, compara com a jornada de cada pessoa e mostra o que precisa de atenção.
+
+> As marcações originais do relógio nunca são alteradas. Toda correção é registrada à parte, com justificativa, autor e data.
+
+Projeto independente, sem vínculo com a Duravell ou com outra empresa de ponto e sem homologação do Ministério do Trabalho. Os relatórios são de uso gerencial.
+
+## O que o sistema reúne
+
+- **Importação Duravell** de um ou vários arquivos TXT, com prévia, sem duplicar registros e com alertas de batidas próximas ou datas suspeitas.
+- **Apuração de ponto** em grade, com jornada prevista, horas trabalhadas, faltas, atrasos, extras, abonos e saldo do banco dia a dia.
+- **Revisão de batidas e ajustes do dia** (ausência, folga, atestado, abono) num painel, preservando os originais.
+- **Jornadas semanais e escalas cíclicas** (12×36, 4×2 e outras), com virada noturna, DSR, tolerâncias e modelos prontos.
+- **Banco de horas** com saldo acumulado, lançamentos com motivo, extrato e lista de saldos para imprimir.
+- **Funcionários** com foto, departamento, setor, cargo, histórico de jornadas e desligamento com motivo.
+- **Cadastros gerais** de departamentos, setores, cargos e feriados (nacionais, por departamento, todo ano).
+- **Relatórios** com cartão de ponto individual ou de toda a equipe, em PDF, Excel ou impressão.
+- **Perfis de acesso** (Administrador, RH/Gestor por departamento e Funcionário), trilha de auditoria e backup.
+
+## Telas
+
+| | |
+| --- | --- |
+| [<img src="docs/telas/01-painel.png" alt="Painel">](docs/telas/01-painel.png) | [<img src="docs/telas/02-apuracao.png" alt="Apuração de ponto">](docs/telas/02-apuracao.png) |
+| **Painel** · visão geral das marcações e pendências | **Apuração de ponto** · uma linha por dia, com totais e saldo |
+| [<img src="docs/telas/03-filtros-apuracao.png" alt="Filtros da apuração">](docs/telas/03-filtros-apuracao.png) | [<img src="docs/telas/04-revisao-batidas.png" alt="Revisão de batidas">](docs/telas/04-revisao-batidas.png) |
+| **Filtros da apuração** · período, departamento, cargo, jornada e pessoas | **Tratamento do dia** · revisar batidas ou lançar ausência e abono |
+| [<img src="docs/telas/05-marcacoes.png" alt="Marcações">](docs/telas/05-marcacoes.png) | [<img src="docs/telas/06-banco-de-horas.png" alt="Banco de horas">](docs/telas/06-banco-de-horas.png) |
+| **Marcações** · batidas originais por dia, alertas e IDs sem cadastro | **Banco de horas** · saldo positivo e negativo de cada funcionário |
+| [<img src="docs/telas/07-extrato-banco.png" alt="Extrato do banco de horas">](docs/telas/07-extrato-banco.png) | [<img src="docs/telas/13-cartao-de-ponto.png" alt="Cartão de ponto">](docs/telas/13-cartao-de-ponto.png) |
+| **Extrato do banco** · movimento diário, lançamentos e saldo | **Cartão de ponto** · pré-visualização para imprimir ou salvar em PDF |
+| [<img src="docs/telas/08-jornadas.png" alt="Jornadas e escalas">](docs/telas/08-jornadas.png) | [<img src="docs/telas/09-editor-jornada.png" alt="Editor de jornada">](docs/telas/09-editor-jornada.png) |
+| **Jornadas e escalas** · dias, carga e quem segue cada jornada | **Editor de jornada** · períodos, regras, virada noturna e DSR |
+| [<img src="docs/telas/10-funcionarios.png" alt="Funcionários">](docs/telas/10-funcionarios.png) | [<img src="docs/telas/11-cadastro-funcionario.png" alt="Cadastro de funcionário">](docs/telas/11-cadastro-funcionario.png) |
+| **Funcionários** · foto, jornada atual e situação | **Cadastro** · dados, jornada com histórico e desligamento |
+| [<img src="docs/telas/12-feriados.png" alt="Feriados">](docs/telas/12-feriados.png) | [<img src="docs/telas/14-sobre-apoie.png" alt="Sobre e apoio">](docs/telas/14-sobre-apoie.png) |
+| **Cadastros gerais** · feriados que repetem todo ano | **Sobre** · termos, links do projeto e apoio via Pix |
+
+As telas usam a empresa fictícia **Aurora Serviços Integrados** e funcionários **[DEMO]**. Nenhum dado real aparece nas imagens.
+
+## Tecnologias
+
+- **Interface:** React 19, TypeScript, Vite e ícones Lucide.
+- **Serviço local:** Electron e Node.js, ouvindo somente em `127.0.0.1`.
+- **Dados:** SQLite nativo do Node, no computador da empresa.
+- **Relatórios:** PDF gerado localmente, planilhas com ExcelJS e gráficos com Recharts.
+
+## Requisitos
+
+- Windows 10 ou 11.
+- Node.js 24 ou superior e npm (apenas para rodar a partir do código).
+- Arquivos TXT exportados de um relógio Duravell.
+
+## Instalação e execução
+
+Rodar a partir do código, em modo de desenvolvimento:
 
 ```powershell
 npm install
 npm run dev
 ```
 
-O primeiro início cria um administrador. Use senha com pelo menos oito caracteres e guarde o código de recuperação exibido. Não há senha padrão. A recuperação exige esse código e gera outro código após a troca de senha.
-
-O Vite atende apenas `127.0.0.1:5173` durante o desenvolvimento e encaminha a API para o serviço local. A interface abre no navegador padrão. O atalho instalado inicia o serviço em segundo plano em `http://127.0.0.1:17860` e abre o navegador; não depende de Node.js ou Vite instalados no computador do usuário. Os dados existentes são preservados em `%APPDATA%/eponto`. O ícone na bandeja permite abrir novamente ou encerrar o serviço. Ao abrir o atalho outra vez, a instância existente é reutilizada.
-
-Para executar a versão compilada a partir do código: `npm run build` e `npm start`. Para gerar o instalador Windows com ícone e atalho: `npm run dist`. Feche o ePonto pela bandeja antes de iniciar uma instância de desenvolvimento.
-
-O serviço escuta exclusivamente em `127.0.0.1`, com sessões independentes por navegador, cookie HttpOnly e SameSite, verificação de origem e API fora dos arquivos públicos. Importação, backup, restauração, troca da logo e exportações usam os diálogos locais de arquivo do aplicativo. A interface funciona offline. Instalação das dependências e primeiro download do Electron precisam de internet.
-
-Identidade visual em `public/brand/`: logo do ePonto, ícone e logo da empresa fictícia **Aurora Serviços Integrados**. `build/icon.ico` é usado no executável, na bandeja e no atalho. A empresa de demonstração utiliza identificadores explicitamente fictícios; nenhum CNPJ real foi cadastrado.
-
-## Fluxo de uso
-
-1. Configure empresa, regras de banco e backup em **Configurações**. Em **Cadastros gerais**, mantenha departamentos, setores, cargos e feriados; o botão **Adicionar feriados nacionais** inclui os feriados nacionais do ano escolhido. Cada feriado pode **repetir todo ano** (a partir do ano da data) e valer para todos os funcionários ou só para departamentos escolhidos. Renomear um cadastro atualiza os funcionários que o usam; itens em uso não podem ser excluídos, apenas desativados.
-2. Cadastre as jornadas em **Jornadas e escalas** e depois os funcionários. O campo **ID do relógio** deve corresponder exatamente ao `EnNo` do TXT. No cadastro do funcionário ficam a foto, o departamento, o setor, o cargo e a jornada: a jornada inicial vale a partir da admissão e **Alterar jornada** cria um novo vínculo com data de vigência, preservando o histórico. **Registrar desligamento** exige data e motivo e inativa o cadastro; a apuração até a data de saída continua disponível. Na jornada, o editor mostra os funcionários vinculados. Duplicar uma jornada pede confirmação. A coluna **DSR** marca o descanso semanal remunerado (dia sem horário); uma falta sem justificativa nos seis dias anteriores aparece como **DSR perdido** na apuração. A coluna **Virada noturna** define até que horário as batidas do dia seguinte pertencem ao turno: com entrada 18:00, saída 07:00 e virada até 12:00, a batida das 07:00 do dia 02 entra no dia 01. Ao digitar um turno que passa da meia-noite, a virada é marcada automaticamente até 12:00 e pode ser ajustada.
-3. Em **Importar marcações**, selecione um ou vários TXT, confira a prévia e confirme. IDs desconhecidos ficam preservados até o cadastro correspondente.
-4. Abra **Apuração de ponto**, escolha o período pelos atalhos ou pelas datas e marque os funcionários. **Refinar seleção** permite restringir departamento, cargo e jornada. Clique em **Abrir apuração**. O seletor de funcionário (com busca) e os botões anterior/próximo, ou **Alt + ←/→**, alternam entre as pessoas sem refazer a busca.
-5. A apuração mostra uma grade com uma linha por dia: previsto, entradas e saídas, trabalhadas, noturnas, faltas e atrasos, abono e extras, com o total do período no rodapé. **Colunas** acrescenta os grupos de cálculo, banco de horas (dia e saldo acumulado, quando o banco está ativo) e ajuste; a escolha e o formato **HH:MM / Decimal** ficam salvos no navegador. Batidas faltantes aparecem como **Falta**, sequências a conferir em amarelo, batidas incluídas em revisão em verde com **I** e horários a mais de 10 minutos do previsto em vermelho. Os filtros (**Inconsistências**, **Conferir batidas**, **Faltas e atrasos**, **Extras**, **Justificados**) e **Ir para o dia** reduzem as linhas sem alterar os totais. **Próxima pendência** abre o próximo dia com batidas a conferir. Clique no dia para ver detalhes, em um horário para revisar as batidas ou no lápis para registrar ausência, folga ou abono. Os ajustes preservam as marcações originais.
-6. No menu **Exportar**, abra **Visualizar / imprimir**, **Planilha Excel** ou **PDF do cartão**. **Relatórios** também permite visualizar cartões de vários funcionários antes de imprimir ou salvar. **Alterar filtros** preserva o período e a seleção de funcionários.
-7. Confira as pendências antes de usar os relatórios. Dias com marcações incompletas mantêm os totais identificados como parciais.
-
-## Dados e segurança
-
-- Banco em `app.getPath('userData')/eponto.sqlite`, normalmente `%APPDATA%/eponto/eponto.sqlite` no desenvolvimento. O diretório exato pode variar com o nome do aplicativo instalado.
-- Dados ficam fora da pasta de instalação. Atualizações e desinstalação foram configuradas para preservar os dados.
-- Backup manual usa snapshot SQLite consistente (`VACUUM INTO`). O automático, quando habilitado, cria uma cópia diária em `userData/backups`, ao abrir e nas verificações horárias enquanto o programa está aberto. Não roda com o aplicativo fechado. Não apaga backups antigos automaticamente.
-- Restauração valida a integridade SQLite e as tabelas, salva uma cópia do banco anterior e encerra a sessão.
-- Senhas usam scrypt com salt aleatório. O código de recuperação é armazenado por hash.
-- Permissões são verificadas no processo principal. Funcionário só consulta seus próprios dados; gestor pode ser limitado por departamentos. Lista vazia de departamentos do gestor significa acesso a todos.
-- Renderer com isolamento de contexto, sandbox, sem Node e com API IPC restrita. CPF mascarado na listagem.
-- O SQLite não é criptografado: proteja a conta Windows, a pasta de dados e os backups, que contêm dados pessoais.
-- Migração inicial versionada em `migrations`. Originais têm restrições SQLite contra alteração e exclusão.
-
-## Importação de exemplo
-
-O arquivo anonimizado de referência está em `tests/fixtures/AGL_001.TXT`: 16 linhas de marcação, dois `EnNo` e sete registros com ano 2000. O parser mantém nomes vazios, `Mode`, `GMNo`, sequência, equipamento, timestamp, linha e texto original.
-
-Deduplicação por SHA-256 de todos os campos originais. Reimportar o mesmo registro não o duplica. Registros com sequências diferentes permanecem separados, mesmo com horário idêntico. Batidas próximas até 30 segundos são alertas, não são removidas. Linhas com formato inválido também são preservadas e sinalizadas.
-
-## Regras de apuração
-
-- **Motivos de ajuste:** administradores podem cadastrar e editar motivos com modalidade de dias inteiros, período de horas ou quantidade de horas, com ou sem abono. Há motivos iniciais de férias, folga, atestado médico, licença casamento, ausência por período e abono de horas. Desativar um motivo impede novos lançamentos sem apagar os anteriores.
-- **Afastamentos e abonos:** administrador e RH/Gestor podem lançar justificativas para os funcionários aos quais têm acesso. Férias e afastamentos usam data inicial e final inclusivas; por período ou quantidade de horas, o lançamento é para um único dia. Na apuração, **Ajustes do dia** abre um painel sobre a grade com funcionário e data selecionados, motivos frequentes, histórico do dia e acesso à revisão de batidas. Salvar, cancelar ou fechar mantém a mesma apuração, os filtros e a posição da tabela; os valores são atualizados no lugar.
-- O **Abono** aparece separado das horas trabalhadas na apuração, no cartão/PDF e no Excel. Limita-se à ausência apurada na jornada, não abona almoço nem minutos já trabalhados, não duplica períodos sobrepostos, não gera extras e não modifica marcações originais. Atestados não ocultam batidas pendentes de revisão. Dias futuros exibem o lançamento sem contabilizar abono antecipado.
-- Lançamentos preservam nome e regra do motivo no momento do registro, autor e data. Correções são feitas por cancelamento justificado e novo lançamento. O histórico é preservado. Lançamentos e cancelamentos que afetariam competências fechadas são bloqueados; funcionários apenas consultam seus próprios lançamentos.
-
-- **Repetição cíclica:** em Jornadas e escalas, selecione **Cíclica**. O modelo 12×36 começa com Dia 1 das 08:00 às 20:00 e Dia 2 de folga; os horários são editáveis. Ciclos personalizados aceitam de 2 a 31 dias, até três pares de marcações por dia, com total por ciclo e prévia de trabalho/folga.
-- **Início individual:** o início do ciclo identifica a data correspondente ao Dia 1. No cadastro do funcionário (jornada inicial ou **Alterar jornada**), informe o início individual. Para dois vigilantes em dias opostos na mesma escala 12×36, use, por exemplo, 01/10 para o primeiro e 02/10 para o segundo, com a mesma vigência. O ciclo atravessa semanas e meses sem reiniciar. Alterações de vigência preservam os vínculos anteriores.
-- Na escala cíclica, um plantão previsto continua previsto em feriados. Dias de folga não geram falta. A apuração usa o início individual do vínculo e o cartão mostra a sequência do ciclo e sua data de referência. Turnos que atravessam meia-noite continuam exigindo revisão para associar marcações dos dois dias civis, como nas jornadas semanais.
-
-- Cálculos em minutos inteiros, sem usar `Mode` para inferir entrada/saída.
-- No novo horário semanal, uma sequência completa com a quantidade de marcações prevista para aquele dia, sem alertas de origem, pode ser apurada automaticamente. Marcações ímpares, com alertas ou quantidade diferente continuam pendentes. Horários antigos preservam a exigência de confirmação manual.
-- Horários confirmados são interpretados em pares consecutivos entrada/saída. Não há limite de quatro eventos. Para jornada noturna, informe a sequência cronológica a partir da entrada, incluindo os horários seguintes à meia-noite na mesma revisão do dia inicial.
-- Apuração automática organiza originais por data civil. A associação entre dois dias de uma jornada noturna exige revisão; não é inferida pelo relógio.
-- O editor semanal tem entradas e saídas por dia, até três pares, total diário e semanal, status e opções **Almoço livre**, **Compensado** e **Neutro**. Dias sem horários são folgas. O modelo inicial tem 08:00–12:00 / 14:00–18:00 de segunda a sexta e 08:00–12:00 aos sábados, totalizando 44h. Todos os campos são editáveis antes de salvar.
-- Almoço livre permite deslocar o intervalo mantendo a duração prevista. Compensado, quando expressamente marcado, compara a carga diária com o total realizado. Desmarcado, atrasos e extras são separados. Neutro sem marcações é folga. A definição é por dia e não altera versões já vinculadas.
-- Há tolerância por categoria e por batida com limite diário. No modo por batida, as diferenças precisam respeitar tanto o limite individual quanto o acumulado diário; se excederem, não são desconsideradas. O total trabalhado preserva os minutos reais. Horários antigos mantêm a tolerância cadastrada anteriormente.
-- Horas normais, total trabalhado, intervalo, total noturno, faltas, atrasos e extras têm colunas separadas. O total noturno usa minutos reais entre 22:00 e 05:00; não há conversão em valor de folha ou fator reduzido.
-- Nova jornada/vigência preserva o histórico. Ao editar um horário vinculado, o sistema salva uma nova versão, que deve ser aplicada em **Alterar jornada**, no cadastro do funcionário, com data de vigência.
-- Dias sem marcações e com expediente previsto são faltas identificadas. Dias futuros não são contados como faltas. Períodos sem jornada ficam pendentes.
-- Feriados e descanso podem ter trabalho registrado como extra. Banco desabilitado por padrão; quando habilitado, usa somente extras ou saldo bruto, conforme a opção expressa de compensação.
-- O percentual de adicional fica cadastrado na empresa para referência; não converte minutos em valores monetários.
-- Totais de períodos com pendências são apresentados como pendentes ou parciais, inclusive no PDF.
-
-## Testes e compilação
+Rodar a versão compilada:
 
 ```powershell
-npm test
 npm run build
-npm run smoke
-npm run smoke:web
+npm start
+```
+
+Gerar o instalador para Windows (pasta `release/`):
+
+```powershell
 npm run dist
 ```
 
-- Testes unitários: arquivo anonimizado, nomes vazios, datas inválidas/suspeitas, proximidade, pares incompletos, intervalos, jornada noturna, extras, atrasos, faltas e tolerância.
-- Integração: SQLite real, deduplicação, ajustes, mudança de escala, fechamento, Excel, backup/restauração e isolamento por perfil/departamento. Diálogos e renderização PDF são simulados nesta suíte.
-- Smoke: inicia Vite e Electron reais, usa banco temporário, testa as 14 telas, cadastro e cancelamento de abono, importação e PDF real. Gera `tests/dashboard-smoke.png` e `tests/cartao-smoke.pdf`. Não importa dados no banco de trabalho.
-- `build`: verificação TypeScript e bundle de produção.
-- `smoke:web`: serve a aplicação compilada por HTTP, testa login sem preload, isolamento de sessões, empresa com logo, dados de exemplo, apuração e PDF. Usa banco temporário.
-- `dist`: instalador NSIS em `release/`, com Electron embarcado, escolha de diretório e atalho. O cliente não precisa de Node.js. Sem certificado configurado, o instalador não tem assinatura digital.
+O instalador inclui tudo o que é preciso: quem usa não precisa instalar Node.js. O atalho inicia o serviço em segundo plano em `http://127.0.0.1:17860` e abre o navegador; o ícone na bandeja permite abrir de novo ou encerrar. Os dados ficam em `%APPDATA%\eponto` e são preservados em atualizações e na desinstalação.
 
-O teste de smoke fecha o ambiente ao terminar. Se já houver Vite na porta 5173, feche-o antes de executar o teste.
+### Desenvolvimento
 
-## Organização
+Feche o ePonto instalado pela bandeja antes de rodar `npm run dev`, porque os dois usam a mesma pasta de dados. A interface funciona offline; a internet só é necessária para baixar as dependências na primeira instalação.
 
-- `core/engine.cjs`: importador e motor de cálculo independentes da interface.
-- `core/schedules.cjs`: resolução por dia da semana e validação de horários.
-- `core/report.cjs`: relatório ePonto "Jornada em detalhe", usado pelo viewer, PDF e impressão. Destaca o colaborador e os totais, agrupa entradas/saídas por período e apresenta a jornada contratual ao final, com observações e assinaturas.
-- `electron/main.cjs`: banco, permissões, serviços, exportações e ciclo do desktop.
-- `electron/preload.cjs`: ponte IPC.
-- `src/`: interface React e estilos locais, sem fontes remotas.
-- `tests/`: testes e arquivo anonimizado de referência.
+## Primeiro acesso
 
-A interface usa a identidade visual do ePonto: jornadas semanais e cíclicas, situações descritas por texto, ajustes dentro da apuração e cartão com marca própria. O cartão gerado é gerencial; o projeto não declara certificação como sistema oficial trabalhista.
+1. Crie o administrador com uma senha de pelo menos 8 caracteres.
+2. Guarde o **código de recuperação** exibido: ele é a única forma de recuperar o acesso.
+3. Leia e aceite os termos de uso (nome e CPF ficam registrados só neste computador).
+4. Em **Configurações**, cadastre a empresa; em **Cadastros gerais**, os departamentos e feriados.
+5. Cadastre as jornadas, depois os funcionários com o **ID do relógio** igual ao `EnNo` do TXT.
+6. Importe as marcações e abra a **Apuração de ponto**.
 
-Em **Usuários**, administradores podem criar e editar acessos, alterar perfil, departamentos e funcionário vinculado, selecionar ou remover uma foto. Ao editar, deixar a nova senha em branco mantém a atual. A foto é ajustada para o perfil e salva localmente; aparece na lista e no topo do sistema. O último administrador não pode perder esse perfil.
+### Esqueceu a senha?
+
+Na tela de login, use **Recuperar acesso com código** com o código de recuperação do administrador. Um novo código é gerado a cada uso. Cinco senhas erradas bloqueiam novas tentativas daquele usuário por 15 minutos.
+
+## Comandos disponíveis
+
+| Comando | Uso |
+| --- | --- |
+| `npm run dev` | Interface e serviço em modo de desenvolvimento |
+| `npm run build` | Verifica os tipos e gera a interface de produção |
+| `npm start` | Abre a versão compilada |
+| `npm run dist` | Gera o instalador Windows em `release/` |
+| `npm test` | Testes do motor de cálculo, do serviço e do servidor local |
+| `npm run smoke:web` | Teste de ponta a ponta no navegador, com banco temporário |
+| `npm run format` | Formata o código com Prettier |
+
+## Estrutura do projeto
+
+```text
+eponto/
+├── core/        regras de cálculo, importação, relatórios e servidor local
+├── electron/    serviço local: banco de dados, permissões e exportações
+├── src/         interface React (telas e estilos)
+├── public/      logotipos e ícones
+├── scripts/     inicialização, dados de demonstração e testes de ponta a ponta
+├── tests/       testes automatizados e arquivo anonimizado de referência
+├── output/demo/ arquivo de marcações de demonstração
+└── docs/        guia de uso, prints das telas e imagem do Pix
+```
+
+## Dados e segurança
+
+- O serviço só aceita conexões do próprio computador (`127.0.0.1`), com verificação de origem, cookie de sessão protegido e sessões separadas por navegador.
+- Senhas com `scrypt` e salt; o código de recuperação é guardado como hash.
+- Cinco senhas erradas bloqueiam o usuário por 15 minutos. Tentativas recusadas ficam na trilha de auditoria.
+- Trocar a senha encerra as outras sessões daquele usuário.
+- Permissões verificadas no serviço: o funcionário só vê os próprios dados, e o gestor só os departamentos permitidos.
+- As marcações originais não podem ser alteradas nem excluídas.
+- Backup manual e automático diário, com restauração validada.
+- O banco SQLite **não é criptografado**: proteja a conta do Windows, a pasta de dados e os backups, que contêm dados pessoais.
+
+## Termos e privacidade
+
+No primeiro acesso de cada conta, o sistema exige nome, CPF válido e concordância com os termos de uso. O aceite fica registrado só neste computador, com data, versão e um hash do texto; não é assinatura digital. O CPF aparece mascarado na consulta. Uma nova versão dos termos pede novo aceite. O texto completo e o registro ficam na tela **Sobre**.
+
+## Documentação relacionada
+
+- [Guia de uso](docs/GUIA-DE-USO.md): fluxo de trabalho, regras de cálculo, banco de horas e perfis de acesso.
+- [Dados de demonstração](output/demo/LEIA-ME.md): o que cada funcionário fictício permite testar.
+- [Licença MIT](LICENSE.md).
+
+## Projeto
+
+Criado e mantido por [Jefferson Leite Costa](https://github.com/jeffersonlc94).
+
+### Créditos
+
+- Ícones: [Lucide](https://lucide.dev) (licença ISC).
+- Gráficos: [Recharts](https://recharts.org) (licença MIT).
+- Planilhas: [ExcelJS](https://github.com/exceljs/exceljs) (licença MIT).
+- A marca **Aurora Serviços Integrados** usada nas telas é fictícia, criada só para demonstração.
+
+## Bugs e PRs
+
+🐞 **Encontrou um problema ou tem uma ideia?** Abra uma [issue](https://github.com/jeffersonlc94/eponto/issues/new/choose) descrevendo o que aconteceu. Não inclua dados pessoais, senhas nem arquivos de ponto de pessoas reais.
+
+🚫 **Este repositório não aceita pull requests.** O desenvolvimento é feito por uma pessoa só, e PRs abertos são fechados automaticamente com uma mensagem.
+
+🍴 **Quer adaptar para a sua empresa?** Faça um fork: a licença MIT permite usar, modificar e distribuir, mantendo os avisos de autoria.

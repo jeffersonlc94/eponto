@@ -119,6 +119,12 @@ As telas usam a empresa fictícia **Aurora Serviços Integrados** e funcionário
 - Node.js 24 ou superior e npm (apenas para rodar a partir do código).
 - Arquivos TXT exportados de um relógio Duravell.
 
+<p align="center">
+  <img src="docs/equipamentos/relogio-ponto-biometrico.png" alt="Relógio de ponto biométrico com teclado e leitor de digital" width="360">
+  <br>
+  <sub>Exemplo de relógio de ponto biométrico. O ePonto lê o arquivo TXT exportado pelo aparelho.</sub>
+</p>
+
 ## Instalação e execução
 
 Rodar a partir do código, em modo de desenvolvimento:
@@ -183,7 +189,7 @@ eponto/
 ├── scripts/     inicialização, dados de demonstração e testes de ponta a ponta
 ├── tests/       testes automatizados e arquivo anonimizado de referência
 ├── output/demo/ arquivo de marcações de demonstração
-└── docs/        guia de uso, prints das telas e imagem do Pix
+└── docs/        guia de uso, prints das telas, fotos de equipamentos e imagem do Pix
 ```
 
 ## Dados e segurança

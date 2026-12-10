@@ -1649,3 +1649,21 @@ body::-webkit-scrollbar,
 .dark .row-actions .link.danger {
   color: #fca5a5;
 }
+.support.support-compact {
+  margin: 18px 0 22px;
+  padding: 18px 20px;
+  border: 1px solid #d7eadc;
+  border-radius: 14px;
+  background: #f4faf5;
+}
+.support.support-compact > img {
+  width: 132px;
+  height: 132px;
+}
+.support.support-compact h2 {
+  font-size: 17px;
+}
+.dark .support.support-compact {
+  border-color: #24453a;
+  background: #13261f;
+}

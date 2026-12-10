@@ -66,6 +66,7 @@ export function TermsGate({ onAccepted, onDecline }: any) {
         ) : (
           <p className="muted">Carregando os termos…</p>
         )}
+        <Support compact />
         <form
           className="terms-acceptance"
           onSubmit={async (e) => {

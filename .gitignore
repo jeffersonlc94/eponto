@@ -9,3 +9,8 @@ tests/*-smoke.png
 tests/cartao-smoke.pdf
 tests/smoke-error.png
 .claude/
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12

@@ -7,10 +7,10 @@ export const PIX_CODE =
 const qrImage =
   "data:image/svg+xml;charset=utf-8," + encodeURIComponent(qrSvg(PIX_CODE));
 
-export function Support() {
+export function Support({ compact = false }: { compact?: boolean }) {
   const [copied, setCopied] = useState(false);
   return (
-    <section className="panel support">
+    <section className={compact ? "support support-compact" : "panel support"}>
       <img src={qrImage} alt="QR Code Pix para apoiar o ePonto" />
       <div>
         <span className="eyebrow">APOIE O PROJETO</span>

@@ -1632,3 +1632,20 @@ body::-webkit-scrollbar,
     align-items: flex-start;
   }
 }
+.row-actions {
+  display: inline-flex;
+  gap: 14px;
+  white-space: nowrap;
+}
+.row-actions .link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+}
+.row-actions .link.danger {
+  color: #b42318;
+}
+.dark .row-actions .link.danger {
+  color: #fca5a5;
+}

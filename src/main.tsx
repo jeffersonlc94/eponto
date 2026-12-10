@@ -34,6 +34,7 @@ import {
   Info,
   Pencil,
   Library,
+  Trash2,
 } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -53,6 +54,7 @@ import { CatalogsPage } from "./Catalogs";
 import { PunchesPage } from "./Punches";
 import { BankPage } from "./Bank";
 import { isFileDownload, saveDownload } from "./download";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { ApuracaoTable } from "./ApuracaoTable";
 import { ReportViewer } from "./ReportViewer";
 import { Justifications } from "./Justifications";
@@ -116,7 +118,8 @@ function App() {
     [to, setTo] = useState(today),
     [report, setReport] = useState<any>(null),
     [department, setDepartment] = useState(""),
-    [viewer, setViewer] = useState<any>(null);
+    [viewer, setViewer] = useState<any>(null),
+    [removingDevice, setRemovingDevice] = useState<any>(null);
   const [leaveInitial, setLeaveInitial] = useState<any>(null);
   const [apurationSelection, setApurationSelection] = useState<any>(null);
   const [apurationFiltering, setApurationFiltering] = useState(true);
@@ -1927,8 +1930,34 @@ function App() {
                       </button>
                     </div>
                     <Table
-                      headers={["Identificador", "Nome"]}
-                      rows={state.devices.map((d: any) => [d.code, d.name])}
+                      headers={["Identificador", "Nome", "Marcações", ""]}
+                      rows={state.devices.map((d: any) => [
+                        d.code,
+                        d.name,
+                        state.records.filter((r: any) => r.TMNo === d.code)
+                          .length,
+                        <span className="row-actions">
+                          <button
+                            className="link"
+                            onClick={() => {
+                              setError("");
+                              setModal({
+                                type: "device",
+                                title: "Editar equipamento",
+                                data: d,
+                              });
+                            }}
+                          >
+                            <Pencil size={14} /> Editar
+                          </button>
+                          <button
+                            className="link danger"
+                            onClick={() => setRemovingDevice(d)}
+                          >
+                            <Trash2 size={14} /> Excluir
+                          </button>
+                        </span>,
+                      ])}
                     />
                   </section>
                   <section className="panel">
@@ -2050,6 +2079,28 @@ function App() {
                 : "Alterações salvas. Apuração atualizada.",
             )
           }
+        />
+      )}
+      {removingDevice && (
+        <ConfirmDialog
+          danger
+          title="Excluir equipamento?"
+          message={`"${removingDevice.name}" (${removingDevice.code}) sai da lista de equipamentos. ${(() => {
+            const n = state.records.filter((r: any) => r.TMNo === removingDevice.code).length;
+            return n
+              ? `As ${n} marcação(ões) importadas desse relógio continuam guardadas e passam a aparecer como "Equipamento ${removingDevice.code}".`
+              : "Nenhuma marcação foi importada desse relógio.";
+          })()}`}
+          confirmLabel="Excluir"
+          onCancel={() => setRemovingDevice(null)}
+          onConfirm={() => {
+            const device = removingDevice;
+            setRemovingDevice(null);
+            act(
+              () => call("remove", { type: "device", id: device.id }),
+              "Equipamento excluído.",
+            );
+          }}
         />
       )}
       {viewer && (

@@ -1327,3 +1327,29 @@ test("segurança: limite de tentativas, sessão encerrada ao trocar a senha e jo
   });
   assert.ok(employees.length > 0);
 });
+test("equipamentos: editar, código único e excluir sem apagar marcações", async () => {
+  await call("login", { name: "admin", password: "test-123456789" });
+  const id = await call("save", {
+    type: "device",
+    data: { code: "TESTE-9", name: "Portaria" },
+  });
+  await assert.rejects(
+    call("save", { type: "device", data: { code: "TESTE-9", name: "Outro" } }),
+    /Já existe um equipamento/,
+  );
+  await assert.rejects(
+    call("save", { type: "device", data: { code: " ", name: "Sem código" } }),
+    /código TMNo/,
+  );
+  await call("save", {
+    type: "device",
+    data: { id, code: "TESTE-9", name: "Portaria principal" },
+  });
+  let state = await call("state");
+  assert.equal(state.devices.find((d) => d.id === id).name, "Portaria principal");
+  const records = state.records.length;
+  assert.equal(await call("remove", { type: "device", id }), true);
+  state = await call("state");
+  assert.ok(!state.devices.some((d) => d.id === id));
+  assert.equal(state.records.length, records);
+});

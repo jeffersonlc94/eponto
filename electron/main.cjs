@@ -863,6 +863,14 @@ async function request(action, p = {}) {
       const old = data.id && entity(type).find((c) => c.id === data.id);
       if (old && old.name !== data.name) renamedFrom = old.name;
     }
+    if (type === "device") {
+      data.code = String(data.code || "").trim();
+      data.name = String(data.name || "").trim();
+      if (!data.code || data.code.length > 40 || !data.name || data.name.length > 80)
+        throw Error("Informe o código TMNo e o nome do equipamento.");
+      if (entity("device").some((d) => d.id !== data.id && d.code === data.code))
+        throw Error("Já existe um equipamento com esse código.");
+    }
     if (type === "holiday") {
       data.name = String(data.name || "").trim();
       if (!/^\d{4}-\d{2}-\d{2}$/.test(data.date || "") || !data.name)
@@ -1078,13 +1086,14 @@ async function request(action, p = {}) {
   if (action === "remove") {
     requireRole("Administrador");
     const { type, id } = p;
-    if (!["department", "sector", "jobTitle", "holiday"].includes(type))
+    if (!["department", "sector", "jobTitle", "holiday", "device"].includes(type))
       throw Error("Cadastro inválido.");
     const item = entity(type).find((x) => x.id === id);
     if (!item) throw Error("Cadastro não encontrado.");
     if (type === "holiday") {
       if (holidayLocked(item)) throw Error("Competência fechada.");
     } else if (
+      catalogFields[type] &&
       entity("employee").some((e) => e[catalogFields[type]] === item.name)
     )
       throw Error(
